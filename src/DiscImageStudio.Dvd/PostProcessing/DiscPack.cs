@@ -134,8 +134,9 @@ internal static class DiscPack
 
     internal static void Pack(string input, string payload, string output, string placement, byte protection,
         string? reader, IReadOnlyList<string> additional, int fragmentBytes, bool crossSector,
-        Action<string> status, CancellationToken cancel)
+        Action<string> status, CancellationToken cancel, IProgress<DiscJobProgress>? progress = null)
     {
+        var tracker = new PostProcessProgress(progress);
         input = Path.GetFullPath(input);
         payload = Path.GetFullPath(payload);
         output = Path.GetFullPath(output);
@@ -175,6 +176,7 @@ internal static class DiscPack
                 g.Protection = protection;
                 if (sectorPlacement)
                     CheckDrawing(src, g);
+                tracker.Report("archive", "Creating file archive…", 0, 0.12);
                     g.Title = folder ? new DirectoryInfo(payload).Name : Path.GetFileNameWithoutExtension(payload);
                     if (g.Title.Length == 0)
                         g.Title = Path.GetFileName(payload);
@@ -212,16 +214,18 @@ internal static class DiscPack
                 g.FilesEnd = DiscLayout.ReaderStartLba + DiscLayout.Sectors(setup.Length);
                 if (sectorPlacement)
                 {
-                    SectorPlacement.Write(src, package, g, setup, temp, placement != "random", status, cancel);
+                    SectorPlacement.Write(src, package, g, setup, temp, placement != "random", status, cancel, tracker);
                 }
                 else
                 {
-                    WriteWhiteSlots(src, package, g, setup, temp, status, cancel);
+                    WriteWhiteSlots(src, package, g, setup, temp, status, cancel, tracker);
                 }
             }
 
             cancel.ThrowIfCancellationRequested();
+            tracker.Report("publish", "Publishing processed ISO…", 0.99, 1);
             File.Move(temp, output);
+            tracker.Report("publish", "Publishing processed ISO…", 0.99, 1, completed: 1);
             status(output);
         }
         finally
@@ -231,7 +235,8 @@ internal static class DiscPack
         }
     }
 
-    static void WriteWhiteSlots(FileStream src, Stream package, GameIndex g, Stream setup, string temp, Action<string> status, CancellationToken cancel)
+    static void WriteWhiteSlots(FileStream src, Stream package, GameIndex g, Stream setup, string temp,
+        Action<string> status, CancellationToken cancel, PostProcessProgress progress)
     {
         g.Carrier = Math.Max((g.FilesEnd + 15) / 16 * 16, Math.Min(32768u, g.Sectors / 16 / 16 * 16));
         if (g.Carrier >= g.Sectors)
@@ -239,6 +244,7 @@ internal static class DiscPack
         var counts = new List<int>();
         byte[] buf = new byte[WhiteCodec.Block * 2048];
         status("Scanning white positions in the source ISO...");
+        progress.Report("scan", "Scanning drawing sectors…", 0.12, 0.5);
         src.Position = (long)g.Carrier * 2048;
         for (uint lba = g.Carrier; lba < g.Sectors; lba += WhiteCodec.Block)
         {
@@ -246,6 +252,8 @@ internal static class DiscPack
             int n = (int)g.BlockSize(lba) * 2048;
             WhiteCodec.ReadFully(src, buf, n);
             counts.Add(WhiteCodec.Scan(buf, n, lba, g.Psn, null, false));
+            progress.Report("scan", "Scanning drawing sectors…", 0.12, 0.5, lba - g.Carrier + n / WhiteCodec.Sector,
+                g.Sectors - g.Carrier);
         }
 
         int[] caps = [];
@@ -295,16 +303,19 @@ internal static class DiscPack
         g.First = following;
         status(String.Format("Package {0:N0} bytes. Mode {1}. Capacity {2:N0}. Blocks {3}.", g.Length, g.Mode == 0 ? "dense" : "sparse/" + g.Mode, capacity, lengths.Count(n => n > 0)));
         Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
+        progress.Report("write", "Writing processed ISO…", 0.5, 0.98);
         using (var dst = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 20))
         {
             src.Position = 0;
             long left = (long)g.Carrier * 2048;
             while (left > 0)
             {
+                cancel.ThrowIfCancellationRequested();
                 int n = (int)Math.Min(left, buf.Length);
                 WhiteCodec.ReadFully(src, buf, n);
                 dst.Write(buf, 0, n);
                 left -= n;
+                progress.Report("write", "Writing processed ISO…", 0.5, 0.98, dst.Position, (long)g.Sectors * 2048);
             }
 
             int[] slots = new int[buf.Length];
@@ -323,6 +334,7 @@ internal static class DiscPack
                 }
 
                 dst.Write(buf, 0, n);
+                progress.Report("write", "Writing processed ISO…", 0.5, 0.98, dst.Position, (long)g.Sectors * 2048);
             }
 
             DiscLayout.Write(dst, g, setup);

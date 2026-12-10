@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics;
 using System.Threading;
 
 namespace DiscImageStudio.Dvd.PostProcessing;
@@ -8,7 +9,8 @@ namespace DiscImageStudio.Dvd.PostProcessing;
 internal static class SectorPlacement
 {
     const int Sector = 2048, Block = 16, Grid = 48, Candidates = 24;
-    internal static void Write(FileStream source, Stream package, GameIndex info, Stream setup, string output, bool matchTexture, Action<string> status, CancellationToken cancel)
+    internal static void Write(FileStream source, Stream package, GameIndex info, Stream setup, string output,
+        bool matchTexture, Action<string> status, CancellationToken cancel, PostProcessProgress progress)
     {
         info.UsesSectors = true;
         info.First = info.FilesEnd;
@@ -17,19 +19,21 @@ internal static class SectorPlacement
             throw new IOException("The archive and its sector index do not fit.");
 
         uint[] locations = matchTexture
-            ? MatchTextures(source, package, info, status, cancel)
-            : AssignRandomSectors(info, status, cancel);
+            ? MatchTextures(source, package, info, status, cancel, progress)
+            : AssignRandomSectors(info, status, cancel, progress);
         var map = new SectorLocation[locations.Length];
         for (int i = 0; i < locations.Length; i++)
             map[i] = new SectorLocation(locations[i], i);
         Array.Sort(map, (a, b) => a.Lba.CompareTo(b.Lba));
         status($"Archive: {info.Length:N0} bytes. Data sectors: {map.Length:N0}.");
-        WriteImage(source, package, info, setup, output, map, matchTexture, status, cancel);
+        WriteImage(source, package, info, setup, output, map, matchTexture, status, cancel, progress);
     }
 
-    private static uint[] AssignRandomSectors(GameIndex info, Action<string> status, CancellationToken cancel)
+    private static uint[] AssignRandomSectors(GameIndex info, Action<string> status, CancellationToken cancel,
+        PostProcessProgress progress)
     {
         status("Selecting random drawing sectors...");
+        progress.Report("random", "Selecting random drawing sectors…", 0.12, 0.2);
         int units = checked((int)((info.Sectors - info.Carrier) / info.SectorsPerUnit));
         var pool = new uint[units];
         for (int i = 0; i < pool.Length; i++)
@@ -43,12 +47,13 @@ internal static class SectorPlacement
             int choice = Random.Shared.Next(i, pool.Length);
             locations[i] = pool[choice];
             pool[choice] = pool[i];
+            progress.Report("random", "Selecting random drawing sectors…", 0.12, 0.2, i + 1, locations.Length);
         }
         return locations;
     }
 
     private static uint[] MatchTextures(Stream source, Stream package, GameIndex info,
-        Action<string> status, CancellationToken cancel)
+        Action<string> status, CancellationToken cancel, PostProcessProgress progress)
     {
         int available = (int)((info.Sectors - info.Carrier) / info.SectorsPerUnit);
         int unitsPerBlock = Block / info.SectorsPerUnit;
@@ -63,6 +68,7 @@ internal static class SectorPlacement
         double sectorLength = 38688.0 * info.BitNm * 1e-6;
         int poolSize = 0;
         status("Scanning drawing textures...");
+        progress.Report("scan", "Scanning drawing sectors…", 0.12, 0.42);
         source.Position = info.Carrier * 2048L;
         for (uint start = info.Carrier; start < info.Sectors; start += Block)
         {
@@ -90,9 +96,13 @@ internal static class SectorPlacement
                 (cells[cell] ??= []).Add(lba);
                 byte[] mask = WhiteCodec.Mask(lba + info.Psn);
                 DrawingTexture.Protect(block, sector * Sector, mask, info.Protection);
-                descriptions[lba] = DrawingTexture.Describe(block, sector * Sector, mask);
+                descriptions[lba] = Describe(block, sector * Sector, mask, info.Rgbk);
+                if (info.Rgbk && info.CrossSector)
+                    descriptions[lba + 1] = Describe(block, (sector + 1) * Sector, WhiteCodec.Mask(lba + 1 + info.Psn), rgbk: true);
                 poolSize++;
             }
+            progress.Report("scan", "Scanning drawing sectors…", 0.12, 0.42,
+                start + Block - info.Carrier, info.Sectors - info.Carrier);
         }
 
         if (poolSize < info.FragmentCount)
@@ -120,6 +130,7 @@ internal static class SectorPlacement
         }
 
         status("Matching file fragments to drawing sectors...");
+        progress.Report("match", "Matching file fragments to drawing sectors…", 0.42, 0.7);
         var locations = new uint[schedule.Length];
         var payload = new byte[Sector];
         var byPhase = new ulong[16];
@@ -150,11 +161,27 @@ internal static class SectorPlacement
                 int phase = (int)(((lba + info.Psn) >> 4) & 15);
                 if ((ready & (1 << phase)) == 0)
                 {
-                    byPhase[phase] = DrawingTexture.Describe(payload, 0, masks[phase]);
+                    byPhase[phase] = Describe(payload, 0, masks[phase], info.Rgbk, samplePayload: true);
                     ready |= 1 << phase;
                 }
 
-                int score = DrawingTexture.Distance(byPhase[phase], descriptions[lba]);
+                int score;
+                if (info.Rgbk)
+                {
+                    score = RgbkTextureResponse.Distance(descriptions[lba], byPhase[phase]);
+                    if (info.CrossSector)
+                    {
+                        int second = (int)(((lba + 1 + info.Psn) >> 4) & 15);
+                        if ((ready & (1 << second)) == 0)
+                        {
+                            byPhase[second] = Describe(payload, 0, masks[second], rgbk: true, samplePayload: true);
+                            ready |= 1 << second;
+                        }
+                        score += RgbkTextureResponse.Distance(descriptions[lba + 1], byPhase[second]);
+                    }
+                }
+                else
+                    score = DrawingTexture.Distance(byPhase[phase], descriptions[lba]);
                 if (score < best)
                 {
                     best = score;
@@ -167,18 +194,28 @@ internal static class SectorPlacement
             cell.RemoveAt(cell.Count - 1);
             locations[i] = selected;
             totalScore += best;
+            progress.Report("match", "Matching file fragments to drawing sectors…", 0.42, 0.7, i + 1, schedule.Length);
         }
 
-        status($"Mean texture distance: {(double)totalScore / locations.Length:F2}.");
+        string metric = info.Rgbk ? "RGBK area-response distance" : "texture distance";
+        status($"Mean {metric}: {(double)totalScore / locations.Length:F2}.");
         return locations;
     }
 
+    private static ulong Describe(byte[] data, int offset, byte[] mask, bool rgbk, bool samplePayload = false)
+        => rgbk ? RgbkTextureResponse.Describe(data, offset, mask, samplePayload)
+            : DrawingTexture.Describe(data, offset, mask);
+
     private static void WriteImage(Stream source, Stream package, GameIndex info, Stream setup,
-        string output, SectorLocation[] map, bool matchTexture, Action<string> status, CancellationToken cancel)
+        string output, SectorLocation[] map, bool matchTexture, Action<string> status, CancellationToken cancel,
+        PostProcessProgress progress)
     {
         status("Writing ISO in LBA order...");
+        double startFraction = matchTexture ? 0.7 : 0.2;
+        progress.Report("write", "Writing processed ISO…", startFraction, 0.98);
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         var payload = new byte[Sector];
+        var edited = info.Rgbk && matchTexture && info.UsesSubsectors ? new byte[info.UnitBytes] : null;
         var table = new byte[checked((int)info.TableSectors * Sector)];
         long protectionChanges = 0;
         using (var destination = new FileStream(output, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 20))
@@ -210,14 +247,13 @@ internal static class SectorPlacement
                             protectionChanges += DrawingTexture.Protect(slab, offset, mask, info.Protection);
                             if (info.CrossSector)
                                 protectionChanges += DrawingTexture.Protect(slab, offset + Sector, secondMask, info.Protection);
-                            uint seed = matchTexture
-                                ? MatchFragments(payload, bytes, slab, offset, mask, secondMask, info, lba)
-                                : (uint)Random.Shared.NextInt64(1L << 32);
+                            uint seed = edited is not null
+                                ? MatchRgbkFragments(payload, bytes, slab, offset, mask, secondMask, info, lba, edited)
+                                : matchTexture
+                                    ? MatchFragments(payload, bytes, slab, offset, mask, secondMask, info, lba)
+                                    : (uint)Random.Shared.NextInt64(1L << 32);
                             WhiteCodec.Put32(table, tableOffset + 4, seed);
-                            var layout = new SectorFragmentLayout(info.FragmentBytes, seed, info.CrossSector);
-                            for (int pos = 0; pos < bytes; pos += info.FragmentBytes)
-                                Buffer.BlockCopy(payload, pos, slab, offset + layout.Offset(pos / info.FragmentBytes),
-                                    Math.Min(info.FragmentBytes, bytes - pos));
+                            ApplyFragments(payload, bytes, slab, offset, info, seed);
                             i += info.SectorsPerUnit - 1;
                         }
                         else
@@ -233,6 +269,7 @@ internal static class SectorPlacement
                 }
 
                 destination.Write(slab, 0, sectors * Sector);
+                progress.Report("write", "Writing processed ISO…", startFraction, 0.98, start + sectors, info.Sectors);
             }
 
             DiscLayout.Write(destination, info, setup);
@@ -275,5 +312,56 @@ internal static class SectorPlacement
             }
         }
         return bestSeed;
+    }
+
+    private static uint MatchRgbkFragments(byte[] payload, int length, byte[] drawing, int sectorStart,
+        byte[] firstMask, byte[] secondMask, GameIndex info, uint lba, byte[] edited)
+    {
+        int frames = DrawingTexture.Frames;
+        Span<Vector3> before = stackalloc Vector3[2 * DrawingTexture.Frames];
+        for (int unit = 0; unit < info.SectorsPerUnit; unit++)
+        {
+            byte[] mask = unit == 0 ? firstMask : secondMask;
+            for (int frame = 0; frame < frames; frame++)
+                before[unit * frames + frame] = RgbkTextureResponse.Frame(drawing, sectorStart + unit * Sector, mask, frame);
+        }
+
+        float bestScore = float.PositiveInfinity;
+        uint bestSeed = 0;
+        uint seed = unchecked((lba + 1) * 0x9E3779B9u);
+        for (int candidate = 0; candidate < 4; candidate++)
+        {
+            seed = unchecked(seed * 1664525u + 1013904223u);
+            Buffer.BlockCopy(drawing, sectorStart, edited, 0, edited.Length);
+            ApplyFragments(payload, length, edited, 0, info, seed);
+            float score = 0;
+            for (int unit = 0; unit < info.SectorsPerUnit && score < bestScore; unit++)
+            {
+                byte[] mask = unit == 0 ? firstMask : secondMask;
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    int start = unit * Sector + DrawingTexture.FrameStart[frame];
+                    int count = DrawingTexture.FrameStart[frame + 1] - DrawingTexture.FrameStart[frame];
+                    if (edited.AsSpan(start, count).SequenceEqual(drawing.AsSpan(sectorStart + start, count)))
+                        continue;
+                    Vector3 after = RgbkTextureResponse.Frame(edited, unit * Sector, mask, frame);
+                    score += Vector3.DistanceSquared(before[unit * frames + frame], after);
+                }
+            }
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestSeed = seed;
+            }
+        }
+        return bestSeed;
+    }
+
+    private static void ApplyFragments(byte[] payload, int length, byte[] destination, int start, GameIndex info, uint seed)
+    {
+        var layout = new SectorFragmentLayout(info.FragmentBytes, seed, info.CrossSector);
+        for (int pos = 0; pos < length; pos += info.FragmentBytes)
+            Buffer.BlockCopy(payload, pos, destination, start + layout.Offset(pos / info.FragmentBytes),
+                Math.Min(info.FragmentBytes, length - pos));
     }
 }

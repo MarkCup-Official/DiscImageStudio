@@ -22,83 +22,24 @@ internal sealed class SpiralMap(GameIndex index)
 
 internal static class DrawingTexture
 {
-    // DVD RGBK uses four repeating row motifs, independently selected for each sync frame.
-    static readonly byte[][] Motifs =
-    {
-        new byte[]
-        {
-            0xC7,
-            0x82,
-            0x71,
-            0xB9,
-            0xD8
-        },
-        new byte[]
-        {
-            0xFD,
-            0xB7,
-            0xB0,
-            0x97,
-            0x5C,
-            0x9A,
-            0x98,
-            0x66
-        },
-        new byte[]
-        {
-            0x6F,
-            0x94,
-            0xBF,
-            0xCE,
-            0x67,
-            0x98,
-            0xBB,
-            0xC6,
-            0x66
-        },
-        new byte[]
-        {
-            0x9E,
-            0xEE
-        }
-    };
-    internal const int Frames = 24;
-    internal static readonly int[] FrameStart = new int[Frames + 1];
-    static readonly byte[][][] Templates = new byte[Frames][][];
-    static DrawingTexture()
-    {
-        FrameStart[Frames] = 2048;
-        for (int f = 0; f < Frames; f++)
-        {
-            int start = f == 0 ? 12 : f % 2 == 0 ? 0 : 91;
-            int end = f == Frames - 1 ? 168 : f % 2 == 0 ? 91 : 172;
-            FrameStart[f] = f / 2 * 172 + start - 12;
-            Templates[f] = new byte[4][];
-            for (int m = 0; m < 4; m++)
-            {
-                var template = new byte[end - start];
-                for (int i = 0; i < template.Length; i++)
-                    template[i] = Motifs[m][(start + i) % Motifs[m].Length];
-                Templates[f][m] = template;
-            }
-        }
-    }
+    internal const int Frames = DvdRgbkStreamingGenerator.DataFramesPerSector;
+    internal static readonly int[] FrameStart =
+        [.. Enumerable.Range(0, Frames).Select(DvdRgbkStreamingGenerator.PayloadFrameOffset), WhiteCodec.Sector];
 
     internal static int RgbkFrame(byte[] data, int offset, byte[] mask, int frame)
     {
         int at = FrameStart[frame];
         int first = data[offset + at] ^ mask[at];
-        for (int m = 0; m < 4; m++)
+        for (int recipe = 0; recipe < 4; recipe++)
         {
-            var template = Templates[frame][m];
+            ReadOnlySpan<byte> template = DvdRgbkStreamingGenerator.PayloadFrameTexture(frame, recipe);
             if (first != template[0])
                 continue;
             for (int i = 1; i < template.Length; i++)
                 if ((data[offset + at + i] ^ mask[at + i]) != template[i])
                     return -1;
-            return m;
+            return recipe;
         }
-
         return -1;
     }
 

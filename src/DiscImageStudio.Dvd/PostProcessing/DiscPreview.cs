@@ -46,7 +46,8 @@ internal static class DiscPreview
         }
     }
 
-    internal static DvdDataReadback Render(string image, string output, string? reference, CancellationToken cancel)
+    internal static DvdDataReadback Render(string image, string output, string? reference, CancellationToken cancel,
+        PostProcessProgress progress)
     {
         const int size = 1536, samples = 32;
         output = Path.GetFullPath(output);
@@ -68,11 +69,12 @@ internal static class DiscPreview
                 throw new InvalidDataException("Image sizes do not match.");
             if (g.UsesSectors)
             {
-                string? difference = SectorPreview.Render(iso, original, g, output, before, report, cancel);
+                string? difference = SectorPreview.Render(iso, original, g, output, before, report, cancel, progress);
                 return new DvdDataReadback(output, original is null ? null : before, difference);
             }
 
             var spiral = new SpiralMap(g);
+            progress.Report("read", "Reading DVD sectors…", 0, 0.94);
             var centers = CodewordCenters(samples);
             byte[] data = new byte[2048 * 512], src = new byte[data.Length];
             int[] counts = new int[size * size], after = new int[counts.Length];
@@ -128,8 +130,10 @@ internal static class DiscPreview
                             prior[pixel] += DrawingTexture.Levels[src[p + k] ^ mask[k]];
                     }
                 }
+                progress.Report("read", "Reading DVD sectors…", 0, 0.94, start + sectors, g.Sectors);
             }
 
+            progress.Report("preview", "Rendering comparison images…", 0.94, 1);
             Directory.CreateDirectory(directory);
             Save(output, size, after, counts);
             if (prior != null)
@@ -188,6 +192,7 @@ internal static class DiscPreview
                 file.WriteLine(json);
             if (unexpected != 0)
                 throw new InvalidDataException("Drawing preservation check failed.");
+            progress.Report("preview", "Rendering comparison images…", 0.94, 1, completed: 1);
             return new DvdDataReadback(output, original is null ? null : before, null);
         }
     }

@@ -20,7 +20,7 @@ public sealed record DvdDataReadback(string AfterPath, string? BeforePath, strin
 public static class DvdDataReplacement
 {
     public static DiscImageResult Pack(DvdDataReplacementRequest request, Action<string>? status = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, IProgress<DiscJobProgress>? progress = null)
     {
         string placement = request.Placement switch
         {
@@ -31,11 +31,11 @@ public static class DvdDataReplacement
         };
         DiscPack.Pack(request.SourceIso, request.Payload, request.OutputIso, placement, request.ReadProtection,
             request.ReaderPath, request.AdditionalFiles ?? [], request.FragmentBytes, request.CrossSector,
-            status ?? (_ => { }), cancellationToken);
+            status ?? (_ => { }), cancellationToken, progress);
         return new DiscImageResult(Path.GetFullPath(request.OutputIso));
     }
 
     public static DvdDataReadback Readback(string iso, string output, string? original,
-        CancellationToken cancellationToken = default)
-        => DiscPreview.Render(iso, output, original, cancellationToken);
+        CancellationToken cancellationToken = default, IProgress<DiscJobProgress>? progress = null)
+        => DiscPreview.Render(iso, output, original, cancellationToken, new PostProcessProgress(progress));
 }

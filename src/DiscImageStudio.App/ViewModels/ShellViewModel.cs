@@ -1173,7 +1173,8 @@ public partial class ShellViewModel : ObservableObject
         string status,
         string outputPath,
         Func<IProgress<DiscJobProgress>, CancellationToken, DiscImageResult> generate,
-        string? details = null)
+        string? details = null,
+        Func<DiscJobProgress, string>? formatLoggedProgress = null)
     {
         if (_isBusy)
         {
@@ -1201,12 +1202,23 @@ public partial class ShellViewModel : ObservableObject
         AppendLog(outputPath + "\n");
         if (!string.IsNullOrWhiteSpace(details)) AppendLog(details + "\n");
         bool acceptingProgress = true;
+        string? loggedStage = null;
+        int loggedMilestone = -1;
         Progress<DiscJobProgress> progress = new(value =>
         {
             if (!acceptingProgress || !ReferenceEquals(_jobCancellation, cancellation)) return;
             IsJobProgressIndeterminate = value.Fraction is null;
             if (value.Fraction is { } fraction) JobProgressValue = Math.Clamp(fraction * 100, 0, 100);
-            if (!cancellation.IsCancellationRequested) JobStatusText = value.Message;
+            if (cancellation.IsCancellationRequested) return;
+            JobStatusText = formatLoggedProgress?.Invoke(value) ?? value.Message;
+            int milestone = value.Fraction is null ? -1 : (int)JobProgressValue / 10;
+            if (formatLoggedProgress is not null && (value.Stage != loggedStage || milestone != loggedMilestone))
+            {
+                loggedStage = value.Stage;
+                loggedMilestone = milestone;
+                string percentage = value.Fraction is null ? string.Empty : $" {JobProgressValue:0}%";
+                AppendLog($"[{DateTime.Now:HH:mm:ss}] {JobStatusText}{percentage}\n");
+            }
         });
         DiscImageResult? result = null;
         bool canceled = false;

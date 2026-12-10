@@ -13,6 +13,7 @@ public partial class DvdDataReplacementViewModel : ObservableObject
 {
     private const string IsoFilter = "ISO 镜像|*.iso|所有文件|*.*";
     private readonly ShellViewModel _shell;
+    private bool _isRgbkSource;
 
     internal DvdDataReplacementViewModel(ShellViewModel shell)
     {
@@ -22,6 +23,8 @@ public partial class DvdDataReplacementViewModel : ObservableObject
 
     public bool CanEdit => !_shell.IsBusy;
     public bool UsesCustomGranularity => PlacementIndex != (int)DvdDataPlacement.WhiteSlots;
+    public bool CanUseWhiteSlots => !_isRgbkSource;
+    public bool CanUseReadProtection => CanUseWhiteSlots && UsesCustomGranularity;
     public bool HasComparison => AfterImage is not null;
     public bool HasDifference => DifferenceImage is not null;
     public BitmapSource? ComparedImage => ShowDifference && HasDifference ? DifferenceImage : AfterImage;
@@ -42,8 +45,16 @@ public partial class DvdDataReplacementViewModel : ObservableObject
     [ObservableProperty] private BitmapSource? _afterImage;
     [ObservableProperty] private BitmapSource? _differenceImage;
 
-    partial void OnPlacementIndexChanged(int value) => OnPropertyChanged(nameof(UsesCustomGranularity));
-    partial void OnSourceIsoChanged(string value) => ClearComparison();
+    partial void OnPlacementIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(UsesCustomGranularity));
+        OnPropertyChanged(nameof(CanUseReadProtection));
+    }
+    partial void OnSourceIsoChanged(string value)
+    {
+        RefreshSourceOptions();
+        ClearComparison();
+    }
     partial void OnOutputIsoChanged(string value) => ClearComparison();
     partial void OnShowDifferenceChanged(bool value) => OnPropertyChanged(nameof(ComparedImage));
     partial void OnAfterImageChanged(BitmapSource? value)
@@ -128,6 +139,7 @@ public partial class DvdDataReplacementViewModel : ObservableObject
             _shell.ShowToast(L.T("操作未执行"), L.T("DvdReplace.PackInputs"), ToastKind.Info);
             return;
         }
+        RefreshSourceOptions();
         int fragmentBytes = 2048;
         if (UsesCustomGranularity && (!int.TryParse(FragmentSize, out fragmentBytes) || fragmentBytes is < 1 or > 2048))
         {
@@ -139,9 +151,10 @@ public partial class DvdDataReplacementViewModel : ObservableObject
         DvdDataReplacementRequest request = new(SourceIso.Trim(), Payload.Trim(), OutputIso.Trim(),
             (DvdDataPlacement)PlacementIndex, fragmentBytes,
             string.IsNullOrWhiteSpace(ReaderPath) ? null : ReaderPath.Trim(), AdditionalFiles,
-            UsesCustomGranularity ? (byte)ReadProtectionIndex : (byte)0, UsesCustomGranularity && CrossSector);
+            CanUseReadProtection ? (byte)ReadProtectionIndex : (byte)0, UsesCustomGranularity && CrossSector);
         await _shell.RunImageJobAsync(L.T("DvdReplace.Packing"), request.OutputIso,
-            (_, token) => DvdDataReplacement.Pack(request, cancellationToken: token));
+            (progress, token) => DvdDataReplacement.Pack(request, cancellationToken: token, progress: progress),
+            formatLoggedProgress: FormatProgress);
     }
 
     [RelayCommand]
@@ -156,11 +169,11 @@ public partial class DvdDataReplacementViewModel : ObservableObject
 
         string previewPath = TempFiles.GetCacheFilePath($"dvd-live-postprocess-{Guid.NewGuid():N}.png");
         BitmapSource? originalImage = null, resultImage = null, difference = null;
-        if (await _shell.RunImageJobAsync(L.T("DvdReplace.Reading"), previewPath, (_, token) =>
+        if (await _shell.RunImageJobAsync(L.T("DvdReplace.Reading"), previewPath, (progress, token) =>
             {
                 try
                 {
-                    DvdDataReadback result = DvdDataReplacement.Readback(output, previewPath, original, token);
+                    DvdDataReadback result = DvdDataReplacement.Readback(output, previewPath, original, token, progress);
                     originalImage = LoadBitmap(result.BeforePath!);
                     resultImage = LoadBitmap(result.AfterPath);
                     difference = result.DifferencePath is string path ? LoadBitmap(path) : null;
@@ -171,7 +184,7 @@ public partial class DvdDataReplacementViewModel : ObservableObject
                     string report = Path.ChangeExtension(previewPath, ".json");
                     JobDiagnostics.TryCleanup(() => File.Delete(report), _shell.AppendLog, report);
                 }
-            }))
+            }, formatLoggedProgress: FormatProgress))
         {
             BeforeImage = originalImage;
             AfterImage = resultImage;
@@ -186,6 +199,38 @@ public partial class DvdDataReplacementViewModel : ObservableObject
         BitmapFrame frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
         frame.Freeze();
         return frame;
+    }
+
+    private static string FormatProgress(DiscJobProgress progress) => progress.Stage switch
+    {
+        "archive" => L.T("DvdReplace.Progress.Archive"),
+        "scan" => L.T("DvdReplace.Progress.Scan"),
+        "match" => L.T("DvdReplace.Progress.Match"),
+        "random" => L.T("DvdReplace.Progress.Random"),
+        "write" => L.T("DvdReplace.Progress.Write"),
+        "publish" => L.T("DvdReplace.Progress.Publish"),
+        "read" => L.T("DvdReplace.Progress.Read"),
+        "preview" => L.T("DvdReplace.Progress.Preview"),
+        _ => progress.Message,
+    };
+
+    private void RefreshSourceOptions()
+    {
+        string path = SourceIso.Trim();
+        bool isRgbk = path.Length != 0 && DvdImageMetadata.TryLoad(path)?.IsRgbk == true;
+        bool changed = _isRgbkSource != isRgbk;
+        _isRgbkSource = isRgbk;
+        if (isRgbk)
+        {
+            ReadProtectionIndex = 0;
+            if (!UsesCustomGranularity)
+                PlacementIndex = (int)DvdDataPlacement.Texture;
+        }
+        if (changed)
+        {
+            OnPropertyChanged(nameof(CanUseWhiteSlots));
+            OnPropertyChanged(nameof(CanUseReadProtection));
+        }
     }
 
     private void ClearComparison()

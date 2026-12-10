@@ -51,6 +51,16 @@ public static class DvdRgbkStreamingGenerator
         RepeatRow("9EEE"),
     ];
 
+    internal const int DataFramesPerSector = DataFramesPerBlock / BlockSectors;
+
+    internal static int PayloadFrameOffset(int frame) => DataFrames[frame].PayloadOffset;
+
+    internal static ReadOnlySpan<byte> PayloadFrameTexture(int frame, int texture)
+    {
+        FrameCell cell = DataFrames[frame];
+        return RowTextures[texture].AsSpan(cell.StartColumn, cell.Length);
+    }
+
     public static bool IsSupportedGeometry(ProjectGeometry geometry) => GetMediaKind(geometry).HasValue;
 
     public static bool IsSupported(DvdStreamingOptions options) => GetMediaKind(options).HasValue;

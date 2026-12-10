@@ -68,7 +68,7 @@
                                       AutomationProperties.Name="{loc:Text DvdReplace.Placement}">
                                 <ComboBoxItem Content="{loc:Text DvdReplace.Texture}" />
                                 <ComboBoxItem Content="{loc:Text DvdReplace.Random}" />
-                                <ComboBoxItem Content="{loc:Text DvdReplace.White}" />
+                                <ComboBoxItem Content="{loc:Text DvdReplace.White}" IsEnabled="{Binding CanUseWhiteSlots}" />
                             </ComboBox>
                         </StackPanel>
                         <StackPanel IsEnabled="{Binding UsesCustomGranularity}" Margin="0,0,16,8">
@@ -77,7 +77,7 @@
                                      AutomationProperties.Name="{loc:Text DvdReplace.Granularity}"
                                      Text="{Binding FragmentSize, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
-                        <StackPanel IsEnabled="{Binding UsesCustomGranularity}" Margin="0,0,16,8">
+                        <StackPanel IsEnabled="{Binding CanUseReadProtection}" Margin="0,0,16,8">
                             <TextBlock Text="{loc:Text DvdReplace.Protection}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
                             <ComboBox Style="{StaticResource CompactComboBox}" MinWidth="132" SelectedIndex="{Binding ReadProtectionIndex}"
                                       AutomationProperties.Name="{loc:Text DvdReplace.Protection}">

@@ -189,16 +189,20 @@ internal static class DvdRgbkColorMap
         double r = (weights & 255) / 255.0;
         double g = ((weights >> 8) & 255) / 255.0;
         double b = ((weights >> 16) & 255) / 255.0;
-        pixel[0] = SrgbByte(0.1081221519072886 - 0.09313408540118062 * r - 0.29151439181935046 * g
-            + 3.1179615351351133 * b);
-        pixel[1] = SrgbByte(0.055692117095070284 + 0.05193569063969151 * r + 2.918585150838209 * g
-            - 0.27337362232674145 * b);
-        pixel[2] = SrgbByte(0.0372687395719805 + 4.408917919341469 * r - 0.6587418450295988 * g
-            + 0.21538784746230694 * b);
+        (double red, double green, double blue) = AreaResponse(r, g, b);
+        pixel[0] = SrgbByte(blue);
+        pixel[1] = SrgbByte(green);
+        pixel[2] = SrgbByte(red);
         pixel[3] = 255;
     }
 
-    private static byte SrgbByte(double linear)
+    // The three areas are fractions of the visible patch; the remainder is K.
+    internal static (double R, double G, double B) AreaResponse(double r, double g, double b)
+        => (0.0372687395719805 + 4.408917919341469 * r - 0.6587418450295988 * g + 0.21538784746230694 * b,
+            0.055692117095070284 + 0.05193569063969151 * r + 2.918585150838209 * g - 0.27337362232674145 * b,
+            0.1081221519072886 - 0.09313408540118062 * r - 0.29151439181935046 * g + 3.1179615351351133 * b);
+
+    internal static byte SrgbByte(double linear)
     {
         double value = Math.Clamp(linear, 0, 1);
         double srgb = value <= 0.0031308 ? 12.92 * value : 1.055 * Math.Pow(value, 1 / 2.4) - 0.055;
