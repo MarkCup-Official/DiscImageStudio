@@ -1,12 +1,36 @@
 namespace DiscImageStudio.Dvd.PostProcessing;
 
-internal readonly struct SectorLocation(uint lba, int ordinal, uint layoutSeed = 0)
+// A WGD6 read plan contains physical, single-sector pieces. Logical offsets
+// remain 64-bit even when a one-byte fragment puts the ZIP beyond 4 GiB.
+internal readonly struct SectorLocation
 {
-    internal uint Lba { get; } = lba;
-    internal int Ordinal { get; } = ordinal;
-    internal uint LayoutSeed { get; } = layoutSeed;
+    internal uint Lba { get; }
+    internal long LogicalOffset { get; }
+    internal uint LayoutSeed { get; }
+#if !SETUP
+    internal int Ordinal => (int)LogicalOffset;
+#endif
+    internal int ByteOffset => (int)(LayoutSeed & 0xffff);
+    internal int ByteCount => (int)(LayoutSeed >> 16);
+
+#if !SETUP
+    internal SectorLocation(uint lba, int ordinal, uint layoutSeed = 0)
+    {
+        Lba = lba;
+        LogicalOffset = ordinal;
+        LayoutSeed = layoutSeed;
+    }
+
+#endif
+    internal SectorLocation(uint lba, long logical, int start, int bytes)
+    {
+        Lba = lba;
+        LogicalOffset = logical;
+        LayoutSeed = (uint)(start | bytes << 16);
+    }
 }
 
+#if !SETUP
 /// <summary>Index a reproducible sequence of non-overlapping byte ranges in one or two DVD sectors.</summary>
 internal readonly struct SectorFragmentLayout
 {
@@ -59,3 +83,4 @@ internal readonly struct SectorFragmentLayout
         return a;
     }
 }
+#endif

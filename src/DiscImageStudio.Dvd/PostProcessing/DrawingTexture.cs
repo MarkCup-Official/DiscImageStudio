@@ -5,15 +5,18 @@ namespace DiscImageStudio.Dvd.PostProcessing;
 
 internal sealed class SpiralMap(GameIndex index)
 {
-    private readonly DvdTrackGeometry _geometry = DvdTrackGeometry.Create(index.Inner, index.Outer,
+    internal DvdTrackGeometry Geometry { get; } = DvdTrackGeometry.Create(index.Inner, index.Outer,
         index.Sectors * 38688.0 * index.BitNm * 1e-6, index.Linear, index.Quadratic, index.Cubic);
+
+    // RGBK samples image Y directly. Binary artwork uses mathematical Y and then flips it.
+    internal bool YDown { get; } = index.Rgbk || index.Clockwise;
 
     internal int Pixel(double length, int size)
     {
-        (double radius, double angle) = _geometry.AtArcLengthFast(length);
-        if (index.Clockwise) angle = -angle;
+        (double radius, double angle) = Geometry.AtArcLengthFast(length);
+        if (YDown) angle = -angle;
         double centre = (size - 1) * 0.5;
-        double r = centre * radius / _geometry.OuterRadiusMm;
+        double r = centre * radius / Geometry.OuterRadiusMm;
         int x = (int)Math.Round(centre + r * Math.Cos(angle));
         int y = (int)Math.Round(centre - r * Math.Sin(angle));
         return y * size + x;

@@ -12,7 +12,7 @@
             <controls:PageHeader Title="{Binding PageTitle}" Badge="{Binding FamilyLabel}"
                                  Workspace="{Binding PageWorkspace}"
                                  ShowStages="{Binding DataContext.IsProjectMode, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}"
-                                 Hint="{loc:Text Xaml.StreamDataDirectlyToDisc}">
+                                 Hint="{Binding PageHint}">
                 <controls:PageHeader.Actions>
                     <controls:VisibilityGate IsOpen="{Binding UseCalibrationPattern}">
                         <Button Style="{StaticResource CompactButton}" Content="{loc:Text Standalone.ReturnToCalibration}" IsEnabled="{Binding IsSetupEnabled}"
@@ -29,7 +29,12 @@
                         <StackPanel>
                             <TextBlock Text="{Binding SourceTitle}" Style="{StaticResource PanelTitle}" />
                             <TextBlock Text="{Binding SourceDetails}" Style="{StaticResource HintText}"
-                                       Margin="0,6,0,0" />
+                                       TextWrapping="Wrap" Margin="0,6,0,0" />
+                            <controls:VisibilityGate IsOpen="{Binding UsesProcessedIso}" Margin="0,10,0,0">
+                                <Button Style="{StaticResource CompactButton}" HorizontalAlignment="Left"
+                                        Content="{loc:Text DvdReplace.BurnProject}" Command="{Binding UseProjectCommand}"
+                                        IsEnabled="{Binding IsSetupEnabled}" />
+                            </controls:VisibilityGate>
                         </StackPanel>
                     </Border>
                     <controls:VisibilityGate IsOpen="{Binding ShowCdRgbkMode}" Margin="0,14,0,0">
@@ -71,7 +76,7 @@
                                     </controls:VisibilityGate>
                                 </StackPanel>
                             </controls:VisibilityGate>
-                            <controls:VisibilityGate IsOpen="{Binding IsDvdRgbk}" Inverted="True">
+                            <controls:VisibilityGate IsOpen="{Binding ShowDvdCompatibility}">
                                 <StackPanel>
                                     <controls:DvdReadCompatibilityToggle IsChecked="{Binding DvdReadCompatibility}"
                                                                         Mode="{Binding DvdReadCompatibilityMode}"

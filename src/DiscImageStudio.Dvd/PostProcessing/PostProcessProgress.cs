@@ -15,7 +15,9 @@ internal sealed class PostProcessProgress(IProgress<DiscJobProgress>? sink)
         if (sink is null)
             return;
         double fraction = from + (to - from) * Math.Clamp((double)completed / total, 0, 1);
+        // A compressed table may need a second placement pass.
         int percent = (int)(fraction * 100);
+        if (percent < _lastPercent) return;
         if (stage == _lastStage && percent <= _lastPercent)
             return;
         _lastStage = stage;

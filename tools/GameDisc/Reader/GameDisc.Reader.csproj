@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
+    <DefineConstants>$(DefineConstants);SETUP</DefineConstants>
+    <DebugType>none</DebugType>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <AssemblyName>Setup</AssemblyName>
@@ -14,6 +16,9 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.IO.Compression" />
+    <Compile Include="../../../src/DiscImageStudio.Dvd/PostProcessing/DvdReaderProfile.cs" Link="DvdReaderProfile.cs" />
+    <Compile Include="../../../src/DiscImageStudio.Dvd/PostProcessing/AddressTable.cs" Link="AddressTable.cs" />
+    <Compile Include="../../../src/DiscImageStudio.Dvd/PostProcessing/SlidingCodec.cs" Link="SlidingCodec.cs" />
     <Compile Include="../../../src/DiscImageStudio.Dvd/PostProcessing/DiscLayout.cs" Link="DiscLayout.cs" />
     <Compile Include="../../../src/DiscImageStudio.Dvd/PostProcessing/WhiteCodec.cs" Link="WhiteCodec.cs" />
     <Compile Include="../../../src/DiscImageStudio.Dvd/PostProcessing/SectorFragmentLayout.cs" Link="SectorFragmentLayout.cs" />

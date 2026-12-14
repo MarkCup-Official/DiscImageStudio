@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -30,7 +31,8 @@ internal static class DiscPack
         }
     }
 
-    static void AddDirectory(ZipArchive zip, string directory, string prefix, CancellationToken cancel, HashSet<string>? rootNames = null)
+    private static void VisitDirectory(string directory, string prefix, CancellationToken cancel,
+        Action<string, string, CompressionLevel> visit, HashSet<string>? rootNames = null)
     {
         foreach (string path in Directory.EnumerateFileSystemEntries(directory).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
@@ -43,15 +45,54 @@ internal static class DiscPack
                 rootNames.Add(name);
             if ((attr & FileAttributes.Directory) != 0)
             {
-                zip.CreateEntry(name + "/");
-                AddDirectory(zip, path, name + "/", cancel);
+                visit(path, name + "/", CompressionLevel.NoCompression);
+                VisitDirectory(path, name + "/", cancel, visit);
             }
             else
-                AddFile(zip, path, name, CompressionLevel.Optimal, cancel);
+                visit(path, name, CompressionLevel.Optimal);
         }
     }
 
-    static GameIndex Geometry(string path, long length)
+    internal static void VisitInputs(string payload, IReadOnlyList<string>? extras, CancellationToken cancel,
+        Action<string, string, CompressionLevel> visit)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(payload))
+            VisitDirectory(payload, "", cancel, visit, names);
+        else
+        {
+            string name = Path.GetFileName(payload);
+            names.Add(name);
+            visit(payload, name, CompressionLevel.Optimal);
+        }
+        foreach (string path in extras ?? [])
+        {
+            cancel.ThrowIfCancellationRequested();
+            string name = Path.GetFileName(path);
+            if (!names.Add(name))
+                throw new IOException("Duplicate file in package: " + name);
+            visit(path, name, CompressionLevel.NoCompression);
+        }
+    }
+
+    internal static void CreateArchive(Stream package, string payload, IReadOnlyList<string>? extras, CancellationToken cancel)
+    {
+        using var zip = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true);
+        VisitInputs(payload, extras, cancel, (path, name, compression) =>
+        {
+            if (name.EndsWith('/'))
+                zip.CreateEntry(name);
+            else
+                AddFile(zip, path, name, compression, cancel);
+        });
+    }
+
+    internal static Stream OpenReader(string? reader) => reader is null
+        ? typeof(DiscPack).Assembly.GetManifestResourceStream("DiscImageStudio.Dvd.Setup.exe")
+            ?? throw new InvalidOperationException("The built-in DVD reader is missing.")
+        : File.OpenRead(reader);
+
+    internal static GameIndex Geometry(string path, long length)
     {
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path + ".json"));
         JsonElement json = document.RootElement;
@@ -92,6 +133,13 @@ internal static class DiscPack
         if (!(g.Inner > 0 && g.Outer > g.Inner && g.Outer <= 65 && g.BitNm > 0 && g.BitNm < 1000))
             throw new InvalidDataException("Invalid DVD geometry.");
         DvdTrackGeometry.ValidatePitchCoefficients(g.Linear, g.Quadratic, g.Cubic);
+        RebaseGeometry(g, totalSectors);
+        return g;
+    }
+
+    internal static void RebaseGeometry(GameIndex g, uint totalSectors)
+    {
+        uint sectors = g.Sectors;
         if (sectors < totalSectors)
         {
             // Store the recorded prefix as its own spiral. Rebase the
@@ -106,7 +154,6 @@ internal static class DiscPack
             g.Quadratic *= scale * scale;
             g.Cubic *= scale * scale * scale;
         }
-        return g;
     }
 
     static double GetPitch(JsonElement map, string name)
@@ -132,24 +179,61 @@ internal static class DiscPack
         }
     }
 
-    internal static void Pack(string input, string payload, string output, string placement, byte protection,
-        string? reader, IReadOnlyList<string> additional, int fragmentBytes, bool crossSector,
+    private static DvdReaderProfile ResolveReader(DvdDataReplacementRequest request, Stream package, string payload)
+    {
+        if (request.OnComplete is DvdReaderAction.Recover or DvdReaderAction.Folder)
+            return new DvdReaderProfile(request.ReaderName, request.OnComplete, request.MediaPath ?? "", request.DirectOpen);
+        string? media = request.MediaPath;
+        if (!string.IsNullOrWhiteSpace(media) && Path.IsPathRooted(media))
+        {
+            string file = Path.GetFullPath(media);
+            if (string.Equals(file, payload, StringComparison.OrdinalIgnoreCase) ||
+                (request.AdditionalFiles ?? []).Any(path => string.Equals(Path.GetFullPath(path), file, StringComparison.OrdinalIgnoreCase)))
+                media = Path.GetFileName(file);
+            else
+                media = Path.GetRelativePath(payload, file);
+        }
+
+        media = media?.Replace('\\', '/');
+        using var zip = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
+        var member = zip.Entries.FirstOrDefault(entry => DvdReaderProfile.Matches(request.OnComplete, entry.FullName)
+            && (string.IsNullOrWhiteSpace(media) || entry.FullName.Equals(media, StringComparison.OrdinalIgnoreCase)));
+        if (member == null)
+            throw new InvalidDataException("文件包中没有匹配的媒体，请检查读取器类型、文件路径和扩展名。");
+        return new DvdReaderProfile(request.ReaderName, request.OnComplete, member.FullName, request.DirectOpen);
+    }
+
+    internal static long Pack(DvdDataReplacementRequest request,
         Action<string> status, CancellationToken cancel, IProgress<DiscJobProgress>? progress = null)
     {
         var tracker = new PostProcessProgress(progress);
-        input = Path.GetFullPath(input);
-        payload = Path.GetFullPath(payload);
-        output = Path.GetFullPath(output);
-        if (File.Exists(output) || Directory.Exists(output))
+        string input = Path.GetFullPath(request.SourceIso);
+        string payload = Path.GetFullPath(request.Payload);
+        string output = Path.GetFullPath(request.OutputIso);
+        string? reader = request.ReaderPath;
+        byte protection = request.ReadProtection;
+        if (!Enum.IsDefined(request.Placement) || !Enum.IsDefined(request.TableLocation) || protection > 2)
+            throw new ArgumentException("Invalid placement or protection.");
+        if (reader != null && (request.DirectOpen || request.OnComplete != DvdReaderAction.Recover))
+            throw new ArgumentException("Completion actions require the built-in reader.");
+        if (request.DirectOpen && request.OnComplete == DvdReaderAction.Recover)
+            throw new ArgumentException("Direct open requires --on-complete folder, video, image or audio.");
+        if (request.Placement == DvdDataPlacement.WhiteSlots && request.TableLocation != DvdAddressTableLocation.Inner)
+            throw new ArgumentException("白区编码使用块链，没有独立地址表。");
+        if (request.GroupingPercent is < 0 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(request), "Grouping must be between 0 and 100 percent.");
+        if (request.OffsetAlignment is < 1 or > 2048 || !System.Numerics.BitOperations.IsPow2(request.OffsetAlignment)
+            || !Enum.IsDefined(request.TableCompression) || request.WorkerCount is < 0 or > 256
+            || request.DenseThreshold is < 0 or > 100 || request.LocalIterations is < 1 or > 32 || request.MacroIterations is < 0 or > 64)
+            throw new ArgumentException("地址精度、压缩或优化参数超出允许范围。");
+        WriteRegion.Validate(request);
+        if (request.OutputConflictsWithInput())
+            throw new IOException("Choose an output separate from all input files and folders.");
+        if (Directory.Exists(output) || (!request.Overwrite && File.Exists(output)))
             throw new IOException("Output already exists: " + output);
         bool folder = Directory.Exists(payload);
         string folderPrefix = Path.EndsInDirectorySeparator(payload) ? payload : payload + Path.DirectorySeparatorChar;
-        if (folder && output.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Choose an output outside the input folder.");
-        using Stream setup = reader is null
-            ? typeof(DiscPack).Assembly.GetManifestResourceStream("DiscImageStudio.Dvd.Setup.exe")
-                ?? throw new InvalidOperationException("The built-in DVD reader is missing.")
-            : File.OpenRead(reader);
+        using Stream setup = OpenReader(reader);
         if (setup.Length < 2 || setup.ReadByte() != 'M' || setup.ReadByte() != 'Z')
             throw new InvalidDataException("The disc reader must be a standalone Windows executable.");
         setup.Position = 0;
@@ -157,18 +241,19 @@ internal static class DiscPack
         string archive = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".zip");
         if (folder && archive.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Input folder contains the temporary directory.");
+        long archiveBytes;
         try
         {
             using (var src = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan))
-            using (var package = new FileStream(archive, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 20, FileOptions.DeleteOnClose))
+            using (var package = new FileStream(archive, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose))
             {
                 var g = Geometry(input, src.Length);
-                bool sectorPlacement = placement != "white";
-                    if (fragmentBytes is < 1 or > WhiteCodec.Sector || (!sectorPlacement && (fragmentBytes != WhiteCodec.Sector || crossSector)))
-                        throw new ArgumentOutOfRangeException(nameof(fragmentBytes),
-                            "Fragment size must be 1–2048 bytes. White-slot placement uses its own encoding.");
-                    g.FragmentBytes = fragmentBytes;
-                    g.CrossSector = crossSector;
+                bool sectorPlacement = request.Placement != DvdDataPlacement.WhiteSlots;
+                if (request.FragmentBytes is < 1 or > WhiteCodec.Sector)
+                    throw new ArgumentOutOfRangeException(nameof(request), "Fragment size must be 1–2048 bytes.");
+                // White slots use their own block layout regardless of the matching defaults.
+                g.FragmentBytes = sectorPlacement ? request.FragmentBytes : WhiteCodec.Sector;
+                g.CrossSector = sectorPlacement && request.CrossSector;
                 if (g.Rgbk && protection != 0)
                     throw new ArgumentException("Read protection is for binary drawing images.");
                 if (!sectorPlacement && (g.Rgbk || protection != 0))
@@ -177,32 +262,14 @@ internal static class DiscPack
                 if (sectorPlacement)
                     CheckDrawing(src, g);
                 tracker.Report("archive", "Creating file archive…", 0, 0.12);
-                    g.Title = folder ? new DirectoryInfo(payload).Name : Path.GetFileNameWithoutExtension(payload);
-                    if (g.Title.Length == 0)
-                        g.Title = Path.GetFileName(payload);
-                using (var zip = new ZipArchive(package, ZipArchiveMode.Create, true))
-                {
-                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    if (folder)
-                        AddDirectory(zip, payload, "", cancel, names);
-                    else
-                    {
-                        string name = Path.GetFileName(payload);
-                        names.Add(name);
-                        AddFile(zip, payload, name, CompressionLevel.Optimal, cancel);
-                    }
-
-                    foreach (string path in additional)
-                    {
-                        cancel.ThrowIfCancellationRequested();
-                        string name = Path.GetFileName(path);
-                        if (!names.Add(name))
-                            throw new IOException("Duplicate file in package: " + name);
-                        AddFile(zip, path, name, CompressionLevel.NoCompression, cancel);
-                    }
-                }
-
-                g.Length = package.Length;
+                g.Title = folder ? new DirectoryInfo(payload).Name : Path.GetFileNameWithoutExtension(payload);
+                if (g.Title.Length == 0)
+                    g.Title = Path.GetFileName(payload);
+                if (!DvdReaderProfile.ValidPart(g.Title))
+                    throw new InvalidDataException("Invalid recovery folder name.");
+                CreateArchive(package, payload, request.AdditionalFiles, cancel);
+                g.Reader = ResolveReader(request, package, payload);
+                archiveBytes = g.Length = package.Length;
                 if (g.Length >= src.Length)
                     throw new IOException("The archive is too large for this image.");
                 package.Position = 0;
@@ -212,21 +279,34 @@ internal static class DiscPack
                 if (setup.Length >= src.Length || setup.Length > uint.MaxValue)
                     throw new IOException("The disc reader is too large for this image.");
                 g.FilesEnd = DiscLayout.ReaderStartLba + DiscLayout.Sectors(setup.Length);
+                g.UsesSectors = sectorPlacement;
+                g.HasWhiteMask = !sectorPlacement && WriteRegion.Restricted(request);
+                g.TableChecksums = sectorPlacement;
+                g.TableLocation = request.TableLocation;
+                g.Sliding = sectorPlacement;
+                g.AlignmentShift = (byte)System.Numerics.BitOperations.Log2((uint)request.OffsetAlignment);
+                g.EncodedBytes = 2;
+                g.First = sectorPlacement ? g.Table.First : g.FilesEnd;
+                if (g.MetadataEnd >= g.Sectors || g.Bytes().Length > WhiteCodec.Sector)
+                    throw new IOException("The reader or file index exceeds its reserved area.");
+                byte[]? allowed = WriteRegion.Create(g, request, cancel);
                 if (sectorPlacement)
                 {
-                    SectorPlacement.Write(src, package, g, setup, temp, placement != "random", status, cancel, tracker);
+                    SectorPlacement.Write(src, package, g, setup, temp, allowed, request, status, cancel, tracker);
                 }
                 else
                 {
-                    WriteWhiteSlots(src, package, g, setup, temp, status, cancel, tracker);
+                    WriteWhiteSlots(src, package, g, setup, temp, allowed, request.GroupingPercent, status, cancel, tracker);
                 }
             }
 
-            cancel.ThrowIfCancellationRequested();
             tracker.Report("publish", "Publishing processed ISO…", 0.99, 1);
-            File.Move(temp, output);
+            cancel.ThrowIfCancellationRequested();
+            // Publish the completed sibling file in one move. Never remove the old ISO up front.
+            File.Move(temp, output, overwrite: request.Overwrite);
             tracker.Report("publish", "Publishing processed ISO…", 0.99, 1, completed: 1);
             status(output);
+            return archiveBytes;
         }
         finally
         {
@@ -235,10 +315,12 @@ internal static class DiscPack
         }
     }
 
-    static void WriteWhiteSlots(FileStream src, Stream package, GameIndex g, Stream setup, string temp,
-        Action<string> status, CancellationToken cancel, PostProcessProgress progress)
+    static void WriteWhiteSlots(FileStream src, Stream package, GameIndex g, Stream setup, string temp, byte[]? allowed,
+        int grouping, Action<string> status, CancellationToken cancel, PostProcessProgress progress)
     {
-        g.Carrier = Math.Max((g.FilesEnd + 15) / 16 * 16, Math.Min(32768u, g.Sectors / 16 / 16 * 16));
+        g.Carrier = (g.MetadataEnd + 15) / 16 * 16;
+        if (!g.HasWhiteMask)
+            g.Carrier = Math.Max(g.Carrier, Math.Min(32768u, g.Sectors / 16 / 16 * 16));
         if (g.Carrier >= g.Sectors)
             throw new IOException("Disc is too small for this installer.");
         var counts = new List<int>();
@@ -251,7 +333,7 @@ internal static class DiscPack
             cancel.ThrowIfCancellationRequested();
             int n = (int)g.BlockSize(lba) * 2048;
             WhiteCodec.ReadFully(src, buf, n);
-            counts.Add(WhiteCodec.Scan(buf, n, lba, g.Psn, null, false));
+            counts.Add(WhiteCodec.Scan(buf, n, lba, g.Psn, null, false, allowed));
             progress.Report("scan", "Scanning drawing sectors…", 0.12, 0.5, lba - g.Carrier + n / WhiteCodec.Sector,
                 g.Sectors - g.Carrier);
         }
@@ -281,6 +363,18 @@ internal static class DiscPack
 
         if (capacity < g.Length)
             throw new IOException("Game package needs " + g.Length + " bytes. Available: " + capacity);
+        // White-slot discs use a linked block chain. Reduce the number of
+        // traversed blocks while keeping the original eligibility mask intact.
+        if (grouping > 0)
+        {
+            long target = g.Length + (capacity - g.Length) * (100 - grouping) / 100;
+            capacity = 0;
+            for (int i = 0; i < caps.Length; i++)
+            {
+                if (capacity >= target) caps[i] = 0;
+                capacity += caps[i];
+            }
+        }
         var lengths = new int[caps.Length];
         long cumulative = 0, assigned = 0;
         var next = new uint[caps.Length];
@@ -328,7 +422,7 @@ internal static class DiscPack
                 WhiteCodec.ReadFully(src, buf, n);
                 if (lengths[i] > 0)
                 {
-                    int found = WhiteCodec.Scan(buf, n, lba, g.Psn, slots, false);
+                    int found = WhiteCodec.Scan(buf, n, lba, g.Psn, slots, false, allowed);
                     WhiteCodec.ReadFully(package, payload, lengths[i]);
                     WhiteCodec.WriteBlock(buf, slots, found, g.Mode, payload, lengths[i], next[i]);
                 }
@@ -338,50 +432,96 @@ internal static class DiscPack
             }
 
             DiscLayout.Write(dst, g, setup);
+            if (allowed != null)
+            {
+                dst.Position = g.FilesEnd * (long)WhiteCodec.Sector;
+                dst.Write(allowed);
+            }
             dst.Flush(true);
         }
     }
 
-    internal const string Usage = "dvd-pack <source.iso> <file-or-folder> <new.iso> [--placement texture|random|white] [--fragment-bytes 1–2048] [--cross-sector true|false] [--protection off|periodic|bridge] [--reader reader.exe] [--add file]";
+    internal const string Usage = "dvd-pack <source.iso> <file-or-folder> <new.iso> [--placement texture|random|white] " +
+        "[--grouping 0–100] [--refine-texture true|false] [--alignment 1|2|4|...|2048] [--compression packed|adaptive|optimal] " +
+        "[--local-iterations 1–32] [--macro-iterations 0–64] [--parallel true|false] [--workers 0–256] [--geometry true|false] [--dense-reorder true|false] [--dense-threshold 0–100] " +
+        "[--address-table inner|outer|mirror|split] [--start-percent 0] [--end-percent 100] [--safe-zone left,top,right,bottom] " +
+        "[--fragment-bytes 1–2048] [--cross-sector true|false] [--protection off|periodic|bridge] " +
+        "[--reader reader.exe] [--reader-name Setup] [--reader-mode extract|open] [--on-complete recover|folder|video|image|audio] [--media path] [--add file]";
 
     internal static void RunCommand(IReadOnlyList<string> args, Action<string> status, CancellationToken cancellationToken)
     {
-        string placement = "texture";
-        string? reader = null;
-        byte protection = 0;
-            int fragmentBytes = WhiteCodec.Sector;
-            bool crossSector = false;
         var additional = new List<string>();
+        var zones = new List<DvdSafeZone>();
+        var request = new DvdDataReplacementRequest(args[0], args[1], args[2], AdditionalFiles: additional, SafeZones: zones);
         for (int i = 3; i < args.Count; i += 2)
         {
             string value = args[i + 1];
             switch (args[i])
             {
                 case "--placement":
-                    if (value is not ("random" or "texture" or "white"))
-                        throw new ArgumentException("Unknown placement: " + value);
-                    placement = value;
+                    request = request with { Placement = value switch
+                    {
+                        "texture" => DvdDataPlacement.Texture,
+                        "random" => DvdDataPlacement.Random,
+                        "white" => DvdDataPlacement.WhiteSlots,
+                        _ => throw new ArgumentException("Unknown placement: " + value),
+                    }};
                     break;
-                case "--protection":
-                    protection = ParseProtection(value);
+                case "--grouping": request = request with { GroupingPercent = int.Parse(value, CultureInfo.InvariantCulture) }; break;
+                case "--alignment": request = request with { OffsetAlignment = int.Parse(value, CultureInfo.InvariantCulture) }; break;
+                case "--local-iterations": request = request with { LocalIterations = int.Parse(value, CultureInfo.InvariantCulture) }; break;
+                case "--macro-iterations": request = request with { MacroIterations = int.Parse(value, CultureInfo.InvariantCulture) }; break;
+                case "--parallel": request = request with { ParallelMatching = bool.Parse(value) }; break;
+                case "--workers": request = request with { WorkerCount = int.Parse(value, CultureInfo.InvariantCulture) }; break;
+                case "--dense-reorder": request = request with { DenseReorder = bool.Parse(value) }; break;
+                case "--dense-threshold": request = request with { DenseThreshold = int.Parse(value, CultureInfo.InvariantCulture) }; break;
+                case "--geometry": request = request with { UseTrackGeometry = bool.Parse(value) }; break;
+                case "--compression": request = request with { TableCompression = Enum.Parse<DvdTableCompression>(value, true) }; break;
+                case "--refine-texture": request = request with { RefineTexture = bool.Parse(value) }; break;
+                case "--address-table":
+                    request = request with { TableLocation = value switch
+                    {
+                        "inner" => DvdAddressTableLocation.Inner,
+                        "outer" => DvdAddressTableLocation.Outer,
+                        "mirror" => DvdAddressTableLocation.Mirrored,
+                        "split" => DvdAddressTableLocation.Split,
+                        _ => throw new ArgumentException("Unknown address table location: " + value),
+                    }};
                     break;
-                case "--add":
-                    additional.Add(value);
+                case "--protection": request = request with { ReadProtection = ParseProtection(value) }; break;
+                case "--add": additional.Add(value); break;
+                case "--reader": request = request with { ReaderPath = value }; break;
+                case "--reader-name": request = request with { ReaderName = value }; break;
+                case "--media": request = request with { MediaPath = value }; break;
+                case "--reader-mode":
+                    request = request with { DirectOpen = value switch
+                    {
+                        "extract" => false,
+                        "open" => true,
+                        _ => throw new ArgumentException("Unknown reader mode: " + value),
+                    }};
                     break;
-                case "--reader":
-                    reader = value;
+                case "--on-complete":
+                    if (!Enum.TryParse(value, true, out DvdReaderAction action) || !Enum.IsDefined(action))
+                        throw new ArgumentException("Unknown completion action: " + value);
+                    request = request with { OnComplete = action };
                     break;
-                    case "--fragment-bytes":
-                        fragmentBytes = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
-                        break;
-                    case "--cross-sector":
-                        crossSector = bool.Parse(value);
-                        break;
-                default:
-                    throw new ArgumentException("Unknown option: " + args[i]);
+                case "--fragment-bytes": request = request with { FragmentBytes = int.Parse(value, CultureInfo.InvariantCulture) }; break;
+                case "--cross-sector": request = request with { CrossSector = bool.Parse(value) }; break;
+                case "--start-percent": request = request with { StartPercent = Percent(value) }; break;
+                case "--end-percent": request = request with { EndPercent = Percent(value) }; break;
+                case "--safe-zone":
+                    string[] coords = value.Split(',');
+                    if (coords.Length != 4)
+                        throw new ArgumentException("Use --safe-zone left,top,right,bottom");
+                    zones.Add(new(Percent(coords[0]), Percent(coords[1]), Percent(coords[2]), Percent(coords[3])));
+                    break;
+                default: throw new ArgumentException("Unknown option: " + args[i]);
             }
         }
-            Pack(args[0], args[1], args[2], placement, protection, reader, additional, fragmentBytes, crossSector, status, cancellationToken);
+        Pack(request, status, cancellationToken);
+
+        static double Percent(string text) => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
     }
 
     internal static byte ParseProtection(string name)

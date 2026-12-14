@@ -63,13 +63,14 @@ internal static class DiscPreview
         {
             var g = DiscLayout.FromImage(iso);
             var root = DiscLayout.ReadRoot(iso);
-            if (root.Count != 1 || !root.ContainsKey("SETUP.EXE"))
-                throw new InvalidDataException("Expected only Setup.exe in the disc directory.");
+            if (root.Count != 1 || !root.TryGetValue(g.Reader.IsoName, out var reader)
+                || reader.Item1 != DiscLayout.ReaderStartLba || reader.Item1 + DiscLayout.Sectors(reader.Item2) != g.FilesEnd)
+                throw new InvalidDataException("The on-disc reader does not match the index.");
             if (iso.Length != g.Sectors * 2048L || (original != null && original.Length != iso.Length))
                 throw new InvalidDataException("Image sizes do not match.");
             if (g.UsesSectors)
             {
-                string? difference = SectorPreview.Render(iso, original, g, output, before, report, cancel, progress);
+                string? difference = SectorPreview.Render(iso, original, g, reader.Item2, output, before, report, cancel, progress);
                 return new DvdDataReadback(output, original is null ? null : before, difference);
             }
 
@@ -95,7 +96,7 @@ internal static class DiscPreview
                     byte[] mask = WhiteCodec.Mask(lba + g.Psn);
                     if (original != null)
                     {
-                        bool system = lba >= 16 && lba < g.FilesEnd;
+                        bool system = lba >= 16 && lba < g.MetadataEnd;
                         for (int k = 0; k < 2048; k++)
                         {
                             byte q = (byte)(src[p + k] ^ mask[k]);
@@ -171,7 +172,11 @@ internal static class DiscPreview
                 samplesTotal = g.Sectors * (long)samples,
                 model = "scrambled Q -> nominal EFMPlus transition density (2=255, 3=170, 5=0); codeword-center spiral sampling; physical ECC and optics excluded",
                 metadataStartLba = 16,
-                metadataEndLbaExclusive = g.FilesEnd,
+                metadataEndLbaExclusive = g.MetadataEnd,
+                readerName = g.Reader.Name,
+                readerMode = g.Reader.DirectOpen ? "open" : "extract",
+                onComplete = g.Reader.Action.ToString(),
+                media = g.Reader.Media,
                 carrierStartLba = g.Carrier,
                 samplingPixels = counts.Count(c => c > 0),
                 comparison = original == null ? null : (object)new

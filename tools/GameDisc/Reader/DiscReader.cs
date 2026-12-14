@@ -45,58 +45,41 @@ internal sealed class DiscReader : IDisposable
         }
     }
 
-    void Read(uint lba, byte[] buffer, int bytes, CancellationToken cancel)
+    void Read(uint lba, byte[] buffer, int bytes, CancellationToken cancel) => Read(lba, buffer, 0, bytes, cancel);
+
+    void Read(uint lba, byte[] buffer, int offset, int bytes, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         if (image == null)
-            volume!.Read(lba, buffer, bytes, cancel);
+            volume!.Read(lba, buffer, bytes, cancel, offset);
         else
         {
-            image.Position = lba * 2048L;
-            WhiteCodec.ReadFully(image, buffer, bytes);
+            long position = lba * 2048L;
+            if (image.Position != position) image.Position = position;
+            while (bytes > 0)
+            {
+                int n = image.Read(buffer, offset, bytes);
+                if (n == 0) throw new EndOfStreamException();
+                offset += n;
+                bytes -= n;
+            }
         }
     }
 
-    void RecoverSectors(Stream package, Action<int> progress, CancellationToken cancel)
+    void RecoverSectors(Stream package, Action<double> progress, CancellationToken cancel)
     {
         var map = Info.ReadMap((lba, table, count) => Read(lba, table, count, cancel));
-        var buffer = new byte[1024 * 1024];
-        var fragments = new byte[Info.SectorDataBytes];
-        int unitBytes = Info.UnitBytes;
-        int sectorsPerUnit = Info.SectorsPerUnit;
-        package.SetLength(Info.Length);
-        for (int i = 0; i < map.Length;)
-        {
-            cancel.ThrowIfCancellationRequested();
-            uint first = map[i].Lba;
-            int size = 1;
-            while (size < buffer.Length / unitBytes && i + size < map.Length && map[i + size].Lba == first + size * sectorsPerUnit)
-                size++;
-            Read(first, buffer, size * unitBytes, cancel);
-            for (int j = 0; j < size; j++)
-            {
-                SectorLocation location = map[i + j];
-                long offset = (long)location.Ordinal * Info.SectorDataBytes;
-                package.Position = offset;
-                int count = (int)Math.Min(Info.SectorDataBytes, Info.Length - offset);
-                if (Info.UsesSubsectors)
-                {
-                    var layout = new SectorFragmentLayout(Info.FragmentBytes, location.LayoutSeed, Info.CrossSector);
-                    for (int pos = 0; pos < count; pos += Info.FragmentBytes)
-                        Buffer.BlockCopy(buffer, j * unitBytes + layout.Offset(pos / Info.FragmentBytes),
-                            fragments, pos, Math.Min(Info.FragmentBytes, count - pos));
-                    package.Write(fragments, 0, count);
-                }
-                else
-                    package.Write(buffer, j * 2048, count);
-            }
-
-            i += size;
-            progress((int)(i * 85L / map.Length));
-        }
+        AdaptiveRead.Recover(Info, map, Read, volume != null, package, progress, cancel);
     }
 
-    void RecoverWhiteSlots(Stream package, Action<int> progress, CancellationToken cancel)
+    void RecoverWhiteSlots(Stream package, Action<double> progress, CancellationToken cancel)
     {
+        byte[]? allowed = null;
+        if (Info.HasWhiteMask)
+        {
+            allowed = new byte[Info.WhiteMaskSectors * WhiteCodec.Sector];
+            Read(Info.FilesEnd, allowed, allowed.Length, cancel);
+        }
         byte[] buf = new byte[WhiteCodec.Block * 2048];
         int[] slots = new int[buf.Length];
         long done = 0;
@@ -108,7 +91,7 @@ internal sealed class DiscReader : IDisposable
                 throw new InvalidDataException("Invalid block address.");
             int bytes = (int)Info.BlockSize(lba) * 2048;
             Read(lba, buf, bytes, cancel);
-            int count = WhiteCodec.Scan(buf, bytes, lba, Info.Psn, slots, true);
+            int count = WhiteCodec.Scan(buf, bytes, lba, Info.Psn, slots, true, allowed);
             uint next;
             byte[] data = WhiteCodec.ReadBlock(buf, slots, count, Info.Mode, Info.Length - done, out next);
             if (next != WhiteCodec.End && next <= lba)
@@ -116,14 +99,14 @@ internal sealed class DiscReader : IDisposable
             package.Write(data, 0, data.Length);
             done += data.Length;
             lba = next;
-            progress((int)(done * 85 / Info.Length));
+            progress(done * 80.0 / Info.Length);
         }
 
         if (done != Info.Length)
             throw new InvalidDataException("Incomplete game package.");
     }
 
-    internal void Recover(Stream package, Action<int> progress, CancellationToken cancel)
+    internal void Recover(Stream package, Action<double> progress, CancellationToken cancel)
     {
         if (Info.UsesSectors)
             RecoverSectors(package, progress, cancel);
@@ -131,8 +114,18 @@ internal sealed class DiscReader : IDisposable
             RecoverWhiteSlots(package, progress, cancel);
         package.Position = 0;
         using (var hash = SHA256.Create())
-            if (!hash.ComputeHash(package).SequenceEqual(Info.Hash))
-                throw new InvalidDataException("游戏数据校验失败，请检查光盘。");
+        {
+            var buffer = new byte[1024 * 1024];
+            for (int n; (n = package.Read(buffer, 0, buffer.Length)) != 0;)
+            {
+                cancel.ThrowIfCancellationRequested();
+                hash.TransformBlock(buffer, 0, n, buffer, 0);
+                progress(80 + 5.0 * package.Position / Info.Length);
+            }
+            hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+            if (!hash.Hash!.SequenceEqual(Info.Hash))
+                throw new InvalidDataException("文件校验失败，请检查光盘。");
+        }
         package.Position = 0;
     }
 

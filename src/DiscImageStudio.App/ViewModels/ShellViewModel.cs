@@ -260,6 +260,10 @@ public partial class ShellViewModel : ObservableObject
 
     partial void OnCurrentWorkspaceChanged(Workspace oldValue, Workspace newValue)
     {
+        if (oldValue == Workspace.Burn && !Burn.IsBurnRunning)
+            Burn.SetProcessedIso(null);
+        if (newValue == Workspace.DataReplacement && CurrentProject?.IsDvd != false)
+            DataReplacement.ApplyExportPath(State.DvdOutputPath);
         if (newValue is Workspace.Calibration or Workspace.CalibrationBurn
             && oldValue is not (Workspace.Calibration or Workspace.CalibrationBurn))
             _calibrationReturnPage = oldValue;
@@ -440,6 +444,7 @@ public partial class ShellViewModel : ObservableObject
         CalibrationBurn.Relocalize();
         Drive.Relocalize();
         Export.Relocalize();
+        DataReplacement.RefreshTableUsage();
         Calibration.Relocalize();
     }
 
@@ -644,6 +649,7 @@ public partial class ShellViewModel : ObservableObject
             Design.SetDiscFamily(document.Family);
             LivePreview.SetDiscType(document.Family, clearResult: true);
             ProjectSession.ApplyToState(document, State);
+            DataReplacement.ApplyExportPath(document.IsDvd ? State.DvdOutputPath : string.Empty, reset: true);
             Design.LoadLayers(document.Layers, preloadedLayers);
         }
         finally

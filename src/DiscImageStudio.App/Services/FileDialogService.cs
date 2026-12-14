@@ -48,7 +48,7 @@ internal sealed class FileDialogService
         return dialog.ShowDialog(_ownerProvider()) == true ? dialog.FileNames : null;
     }
 
-    internal string? PickSave(string filter, string extension, string fileName)
+    internal string? PickSave(string filter, string extension, string fileName, bool overwritePrompt = true)
     {
         SaveFileDialog dialog = new()
         {
@@ -56,6 +56,7 @@ internal sealed class FileDialogService
             Filter = filter,
             DefaultExt = extension,
             AddExtension = true,
+            OverwritePrompt = overwritePrompt,
             FileName = fileName,
         };
         return dialog.ShowDialog(_ownerProvider()) == true ? dialog.FileName : null;

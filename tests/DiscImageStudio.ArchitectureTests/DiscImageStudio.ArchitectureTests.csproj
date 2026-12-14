@@ -8,6 +8,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../tools/GameDisc/Reader/AdaptiveRead.cs" Link="Reader/AdaptiveRead.cs" />
+    <Compile Include="../../tools/GameDisc/Reader/SetupTimeEstimate.cs" Link="Reader/SetupTimeEstimate.cs" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <ProjectReference Include="..\..\src\DiscImageStudio.Burning\DiscImageStudio.Burning.csproj" />
     <ProjectReference Include="..\..\src\DiscImageStudio.Core\DiscImageStudio.Core.csproj" />

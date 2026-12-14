@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using DiscImageStudio.ImageIO;
 
 namespace DiscImageStudio.Dvd.PostProcessing;
 
@@ -10,7 +11,12 @@ internal static class SectorPreview
 
     private static void Paint(string path, int[] counts, Vector3[] after, bool rgbk, Vector3[]? before = null)
     {
-        byte[] pixels = new byte[Size * Size * 4];
+        DiscPreview.SavePng(path, Size, Pixels(counts, after, rgbk, before), grayscale: false);
+    }
+
+    private static byte[] Pixels(int[] counts, Vector3[] after, bool rgbk, Vector3[]? before = null)
+    {
+        byte[] pixels = new byte[counts.Length * 4];
         Vector3 background = new(rgbk ? 1 : 255);
         for (int pixel = 0; pixel < counts.Length; pixel++)
         {
@@ -23,10 +29,10 @@ internal static class SectorPreview
             pixels[offset + 2] = rgbk ? DvdRgbkColorMap.SrgbByte(color.X) : (byte)color.X;
             pixels[offset + 3] = 255;
         }
-        DiscPreview.SavePng(path, Size, pixels, grayscale: false);
+        return pixels;
     }
 
-    private static Vector3 Sample(byte[] data, int offset, byte[] mask, int frame, bool rgbk)
+    internal static Vector3 Sample(byte[] data, int offset, byte[] mask, int frame, bool rgbk)
     {
         if (rgbk)
             return RgbkTextureResponse.Frame(data, offset, mask, frame);
@@ -38,13 +44,54 @@ internal static class SectorPreview
         return new Vector3(level);
     }
 
-    internal static string? Render(Stream source, Stream? reference, GameIndex info, string output, string before,
+    // Sample short contiguous bands (at least a full turn on a standard DVD)
+    // so the brush preview does not require a full image scan.
+    internal static DvdArtworkPreview Artwork(string path, CancellationToken cancel)
+    {
+        const int size = DvdProtectionMask.Size, band = 96;
+        using var source = File.OpenRead(path);
+        GameIndex info = DiscPack.Geometry(path, source.Length);
+        var spiral = new SpiralMap(info);
+        var counts = new int[size * size];
+        var colors = new Vector3[counts.Length];
+        var data = new byte[band * Sector];
+        int bands = Math.Min(1500, (int)(info.Sectors + band - 1) / band);
+        for (int i = 0; i < bands; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            uint first = (uint)((long)i * (info.Sectors - band) / (bands - 1));
+            source.Position = first * (long)Sector;
+            source.ReadExactly(data);
+            for (int j = 0; j < band; j++)
+            {
+                uint lba = first + (uint)j;
+                byte[] mask = WhiteCodec.Mask(lba + info.Psn);
+                for (int frame = 0; frame < DrawingTexture.Frames; frame++)
+                {
+                    int pixel = FramePixel(spiral, info, lba, frame, size);
+                    counts[pixel]++;
+                    colors[pixel] += Sample(data, j * Sector, mask, frame, info.Rgbk);
+                }
+            }
+        }
+        var pixels = Pixels(counts, colors, info.Rgbk);
+        for (int i = 0; i < counts.Length; i++)
+            if (counts[i] == 0)
+                pixels[i * 4 + 3] = 0;
+        return new DvdArtworkPreview(new BgraRaster(size, size, pixels), info.Inner / info.Outer);
+    }
+
+    private static int FramePixel(SpiralMap spiral, GameIndex info, uint lba, int frame, int size)
+        => spiral.Pixel((lba * 38688L + frame * 1488 + 32 + 728) * (info.BitNm * 1e-6), size);
+
+    internal static string? Render(Stream source, Stream? reference, GameIndex info, uint readerBytes, string output, string before,
         string report, CancellationToken cancel, PostProcessProgress progress)
     {
         string directory = Path.GetDirectoryName(output)!;
         string difference = Path.Combine(directory, Path.GetFileNameWithoutExtension(output) + ".difference.png");
         if (reference != null && File.Exists(difference))
             throw new IOException("Choose a new difference filename.");
+        var layout = info.Table;
         SectorLocation[] map = info.ReadMap((lba, table, count) =>
         {
             source.Position = lba * (long)Sector;
@@ -57,11 +104,13 @@ internal static class SectorPreview
         var referenceColors = reference is null ? null : new Vector3[counts.Length];
         var written = new byte[512 * Sector];
         var original = new byte[written.Length];
-        int placed = 0;
+        var occupied = new bool[info.Sectors];
+        foreach (var item in map)
+            for (uint i = 0; i < info.SectorsPerUnit; i++)
+                occupied[item.Lba + i] = true;
         long unexpected = 0, textureDistance = 0, estimated = 0;
         long rgbComparedFrames = 0;
         double redDifference = 0, greenDifference = 0, blueDifference = 0, squaredRgbDifference = 0;
-        double bitMm = info.BitNm * 1e-6;
         progress.Report("read", "Reading DVD sectors…", 0, 0.94);
         for (uint start = 0; start < info.Sectors; start += 512)
         {
@@ -74,10 +123,8 @@ internal static class SectorPreview
             {
                 uint lba = start + (uint)i;
                 int offset = i * Sector;
-                bool payload = placed < map.Length && lba >= map[placed].Lba;
-                if (payload && lba == map[placed].Lba + info.SectorsPerUnit - 1)
-                    placed++;
-                bool system = lba >= 16 && lba < info.First + info.TableSectors;
+                bool payload = occupied[lba];
+                bool system = (lba >= 16 && lba < layout.InnerEnd) || lba >= layout.OuterStart;
                 byte[] mask = WhiteCodec.Mask(lba + info.Psn);
                 bool identical = reference != null && written.AsSpan(offset, Sector).SequenceEqual(original.AsSpan(offset, Sector));
                 if (payload || system)
@@ -95,8 +142,7 @@ internal static class SectorPreview
 
                 for (int frame = 0; frame < DrawingTexture.Frames; frame++)
                 {
-                    double bit = lba * 38688L + frame * 1488 + 32 + 728;
-                    int pixel = spiral.Pixel(bit * bitMm, Size);
+                    int pixel = FramePixel(spiral, info, lba, frame, Size);
                     counts[pixel]++;
                     Vector3 after = Sample(written, offset, mask, frame, info.Rgbk);
                     colors[pixel] += after;
@@ -129,7 +175,7 @@ internal static class SectorPreview
             Paint(difference, counts, colors, info.Rgbk, referenceColors);
         }
 
-        int dataSectors = map.Length * info.SectorsPerUnit;
+        int dataSectors = occupied.Count(x => x);
         var summary = new
         {
             format = info.Rgbk ? "rgbk" : "binary",
@@ -138,8 +184,24 @@ internal static class SectorPreview
                 : "Nominal EFMPlus transition density",
             size = Size,
             dataSectors,
+            readerName = info.Reader.Name,
+            readerMode = info.Reader.DirectOpen ? "open" : "extract",
+            onComplete = info.Reader.Action.ToString(),
+            media = info.Reader.Media,
+            metadataEndLbaExclusive = layout.InnerEnd,
+            slidingWindows = info.Sliding,
+            offsetAlignment = 1 << info.AlignmentShift,
+            encodedTableBytes = layout.Bytes,
+            tableEncoding = info.EncodingMode,
+            addressTableLocation = info.TableLocation.ToString(),
+            addressTableChecksum = info.TableChecksums ? "SHA-256" : null,
+            addressTable = DvdAddressTableEstimate.FromIndex(info, readerBytes),
+            firstDataLba = map[0].Lba,
+            dataEndLbaExclusive = map[^1].Lba + info.SectorsPerUnit,
             fragmentBytes = info.FragmentBytes,
             crossSector = info.CrossSector,
+            packedTableBytes = info.PackedBytes,
+            crossingBlocks = info.Sliding ? map.Count(x => x.LogicalOffset % info.FragmentBytes != 0) : 0,
             estimatedFrames = estimated,
             protection = info.Protection,
             meanTextureDistance = reference == null || info.Protection != 0 ? (double?)null

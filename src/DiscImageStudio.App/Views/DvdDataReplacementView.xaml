@@ -7,9 +7,9 @@
     <ScrollViewer controls:ScrollMaskBehavior.Enabled="True">
         <StackPanel Margin="{StaticResource PagePadding}">
             <controls:PageHeader Title="{loc:Text DvdReplace.Title}" Badge="DVD" ShowStages="False"
-                                 Workspace="{x:Static vm:Workspace.DataReplacement}" />
+                                 Workspace="{x:Static vm:Workspace.DataReplacement}" Hint="{loc:Text DvdReplace.Help}" />
 
-            <controls:SectionCard Header="{loc:Text DvdReplace.Images}" IconKind="Disc" Margin="0,0,0,18">
+            <controls:SectionCard Header="{loc:Text DvdReplace.Images}" IconKind="Disc" Margin="0,0,0,24">
                 <Grid IsEnabled="{Binding CanEdit}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -31,7 +31,7 @@
                 </Grid>
             </controls:SectionCard>
 
-            <controls:SectionCard Header="{loc:Text DvdReplace.Payload}" IconKind="Folder" Margin="0,0,0,18">
+            <controls:SectionCard Header="{loc:Text DvdReplace.Payload}" IconKind="Folder" Margin="0,0,0,24">
                 <StackPanel IsEnabled="{Binding CanEdit}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -52,18 +52,60 @@
                             </WrapPanel>
                             <ItemsControl ItemsSource="{Binding AdditionalFileNames}">
                                 <ItemsControl.ItemTemplate>
-                                    <DataTemplate><TextBlock Style="{StaticResource HintText}" Text="{Binding}" /></DataTemplate>
+                                    <DataTemplate><TextBlock Style="{StaticResource CompactHint}" Text="{Binding}" /></DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            <controls:PathField Compact="True" Margin="0,10,0,0" Label="{loc:Text DvdReplace.Reader}"
+                                                Placeholder="{loc:Text DvdReplace.DefaultReader}" Text="{Binding ReaderPath}"
+                                                ButtonLabel="{loc:Text Xaml.Select}" Command="{Binding BrowseReaderCommand}" />
                         </StackPanel>
-                        <controls:PathField Grid.Column="2" Compact="True" Label="{loc:Text DvdReplace.Reader}"
-                                            Placeholder="{loc:Text DvdReplace.DefaultReader}" Text="{Binding ReaderPath}"
-                                            ButtonLabel="{loc:Text Xaml.Select}" Command="{Binding BrowseReaderCommand}" />
+                        <StackPanel Grid.Column="2">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <TextBlock Style="{StaticResource InlineText}" Text="{loc:Text DvdReplace.Mode}" />
+                                <controls:HelpHint Hint="{loc:Text DvdReplace.ModeHint}" Margin="6,0,0,0" />
+                            </StackPanel>
+                            <controls:SegmentedControl LabelA="{loc:Text DvdReplace.Extract}" LabelB="{loc:Text DvdReplace.Direct}"
+                                                       IsSecondSelected="{Binding DirectOpen}" IsEnabled="{Binding BuiltInReader}"
+                                                       AutomationProperties.Name="{loc:Text DvdReplace.Mode}" />
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Text DvdReplace.ReaderName}" Style="{StaticResource FieldLabel}" />
+                                    <TextBox Style="{StaticResource CompactTextBox}" MaxLength="62"
+                                             AutomationProperties.Name="{loc:Text DvdReplace.ReaderName}"
+                                             Text="{Binding ReaderName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" IsEnabled="{Binding BuiltInReader}">
+                                    <TextBlock Text="{loc:Text DvdReplace.Action}" Style="{StaticResource FieldLabel}" />
+                                    <ComboBox Style="{StaticResource CompactComboBox}" SelectedIndex="{Binding ReaderActionIndex}"
+                                              AutomationProperties.Name="{loc:Text DvdReplace.Action}">
+                                        <ComboBoxItem Content="{loc:Text DvdReplace.Recover}" IsEnabled="{Binding CanSkipOpening}" />
+                                        <ComboBoxItem Content="{loc:Text DvdReplace.Folder}" />
+                                        <ComboBoxItem Content="{loc:Text DvdReplace.Video}" />
+                                        <ComboBoxItem Content="{loc:Text DvdReplace.Image}" />
+                                        <ComboBoxItem Content="{loc:Text DvdReplace.Audio}" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+                            <controls:VisibilityGate IsOpen="{Binding UsesMedia}" Margin="0,12,0,0">
+                                <controls:PathField Compact="True" Label="{loc:Text DvdReplace.Media}"
+                                                    Placeholder="{loc:Text DvdReplace.FirstMedia}" Text="{Binding MediaPath}"
+                                                    ButtonLabel="{loc:Text Xaml.Select}" Command="{Binding BrowseMediaCommand}" />
+                            </controls:VisibilityGate>
+                        </StackPanel>
                     </Grid>
+                </StackPanel>
+            </controls:SectionCard>
 
-                    <WrapPanel Margin="0,14,0,0">
+            <controls:SectionCard Header="{loc:Text DvdReplace.Region}" IconKind="Image" Margin="0,0,0,24">
+                <StackPanel IsEnabled="{Binding CanEdit}">
+                    <WrapPanel>
                         <StackPanel Margin="0,0,16,8">
-                            <TextBlock Text="{loc:Text DvdReplace.Placement}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
+                            <TextBlock Text="{loc:Text DvdReplace.Placement}" Style="{StaticResource FieldLabel}" />
                             <ComboBox Style="{StaticResource CompactComboBox}" MinWidth="146" SelectedIndex="{Binding PlacementIndex}"
                                       AutomationProperties.Name="{loc:Text DvdReplace.Placement}">
                                 <ComboBoxItem Content="{loc:Text DvdReplace.Texture}" />
@@ -72,13 +114,13 @@
                             </ComboBox>
                         </StackPanel>
                         <StackPanel IsEnabled="{Binding UsesCustomGranularity}" Margin="0,0,16,8">
-                            <TextBlock Text="{loc:Text DvdReplace.Granularity}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
-                            <TextBox Width="110" Height="{StaticResource CompactHeight}" MaxLength="4" HorizontalAlignment="Left"
+                            <TextBlock Text="{loc:Text DvdReplace.Granularity}" Style="{StaticResource FieldLabel}" />
+                            <TextBox Width="110" Style="{StaticResource CompactTextBox}" MaxLength="4" HorizontalAlignment="Left"
                                      AutomationProperties.Name="{loc:Text DvdReplace.Granularity}"
                                      Text="{Binding FragmentSize, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
                         <StackPanel IsEnabled="{Binding CanUseReadProtection}" Margin="0,0,16,8">
-                            <TextBlock Text="{loc:Text DvdReplace.Protection}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
+                            <TextBlock Text="{loc:Text DvdReplace.Protection}" Style="{StaticResource FieldLabel}" />
                             <ComboBox Style="{StaticResource CompactComboBox}" MinWidth="132" SelectedIndex="{Binding ReadProtectionIndex}"
                                       AutomationProperties.Name="{loc:Text DvdReplace.Protection}">
                                 <ComboBoxItem Content="{loc:Text DvdReplace.Off}" />
@@ -90,55 +132,335 @@
                                   IsEnabled="{Binding UsesCustomGranularity}" Style="{StaticResource CompactCheckBox}"
                                   VerticalAlignment="Bottom" Margin="0,0,0,8" />
                     </WrapPanel>
-                    <Button Style="{StaticResource PrimaryButton}" Content="{loc:Text DvdReplace.Pack}"
-                            HorizontalAlignment="Left" Command="{Binding PackCommand}" Margin="0,6,0,0" />
+                    <Grid Margin="0,6,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="3*" MaxWidth="530" />
+                            <ColumnDefinition Width="22" />
+                            <ColumnDefinition Width="2*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <Grid>
+                                <TextBlock Text="{loc:Text DvdReplace.Grouping}" Style="{StaticResource InlineText}" />
+                                <TextBlock Text="{Binding GroupingPercent, StringFormat={}{0}%}" Style="{StaticResource RowText}"
+                                           HorizontalAlignment="Right" />
+                            </Grid>
+                            <Grid Margin="0,4,0,0">
+                                <TextBlock Text="{loc:Text DvdReplace.Scatter}" Style="{StaticResource CompactHint}" />
+                                <TextBlock Text="{loc:Text DvdReplace.Group}" Style="{StaticResource CompactHint}" HorizontalAlignment="Right" />
+                            </Grid>
+                            <Slider Style="{StaticResource ToneSlider}" Minimum="0" Maximum="100" TickFrequency="1"
+                                    Value="{Binding GroupingPercent}" IsSnapToTickEnabled="True"
+                                    AutomationProperties.Name="{loc:Text DvdReplace.Grouping}" />
+                            <Grid>
+                                <TextBlock Style="{StaticResource CompactHint}"><Run Text="0%  " /><Run Text="{loc:Text DvdReplace.Quality}" /></TextBlock>
+                                <TextBlock Style="{StaticResource CompactHint}" HorizontalAlignment="Right"><Run Text="100%  " /><Run Text="{loc:Text DvdReplace.Speed}" /></TextBlock>
+                            </Grid>
+                        </StackPanel>
+                        <controls:VisibilityGate Grid.Column="2" IsOpen="{Binding IsTextureMatching}" VerticalAlignment="Center">
+                            <StackPanel>
+                                <CheckBox Content="{loc:Text DvdReplace.Refine}" Style="{StaticResource CompactCheckBox}" IsChecked="{Binding RefineTexture}" />
+                                <TextBlock Style="{StaticResource CompactHint}" Text="{loc:Text DvdReplace.RefineHint}" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </controls:VisibilityGate>
+                    </Grid>
+                    <controls:VisibilityGate IsOpen="{Binding UsesCustomGranularity}">
+                        <Expander IsExpanded="{Binding ShowOptimization}" Header="{loc:Text DvdReplace.Optimization}" Margin="0,0,0,10">
+                            <StackPanel Margin="0,6,0,0">
+                                <WrapPanel>
+                                    <StackPanel Margin="0,0,22,6">
+                                        <TextBlock Text="{loc:Text DvdReplace.Alignment}" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox Style="{StaticResource CompactComboBox}" MinWidth="142" SelectedIndex="{Binding AlignmentIndex}"
+                                                  AutomationProperties.Name="{loc:Text DvdReplace.Alignment}">
+                                            <ComboBoxItem Content="1 B" />
+                                            <ComboBoxItem Content="2 B" />
+                                            <ComboBoxItem Content="4 B" />
+                                            <ComboBoxItem Content="8 B" />
+                                            <ComboBoxItem Content="16 B" />
+                                            <ComboBoxItem Content="32 B" />
+                                            <ComboBoxItem Content="64 B" />
+                                            <ComboBoxItem Content="128 B" />
+                                            <ComboBoxItem Content="256 B" />
+                                            <ComboBoxItem Content="512 B" />
+                                            <ComboBoxItem Content="1024 B" />
+                                            <ComboBoxItem Content="2048 B" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,22,6">
+                                        <TextBlock Text="{loc:Text DvdReplace.Compression}" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox Style="{StaticResource CompactComboBox}" MinWidth="226" SelectedIndex="{Binding CompressionIndex}"
+                                                  AutomationProperties.Name="{loc:Text DvdReplace.Compression}">
+                                            <ComboBoxItem Content="{loc:Text DvdReplace.Packed}" />
+                                            <ComboBoxItem Content="{loc:Text DvdReplace.Adaptive}" />
+                                            <ComboBoxItem Content="{loc:Text DvdReplace.Optimal}" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <controls:VisibilityGate IsOpen="{Binding IsTextureMatching}" VerticalAlignment="Center">
+                                        <StackPanel>
+                                            <CheckBox Style="{StaticResource CompactCheckBox}" IsChecked="{Binding ParallelMatching}" Content="{loc:Text DvdReplace.ParallelMatching}" />
+                                            <CheckBox Style="{StaticResource CompactCheckBox}" IsChecked="{Binding UseTrackGeometry}" Content="{loc:Text DvdReplace.UseTrackGeometry}" Margin="0,5,0,0" />
+                                        </StackPanel>
+                                    </controls:VisibilityGate>
+                                    <controls:VisibilityGate IsOpen="{Binding IsTextureMatching}" Margin="22,0,0,0" VerticalAlignment="Center">
+                                        <CheckBox Style="{StaticResource CompactCheckBox}" IsChecked="{Binding DenseReorder}"
+                                                  Content="{loc:Text DvdReplace.DenseReorder}" ToolTip="{loc:Text DvdReplace.DenseHint}" />
+                                    </controls:VisibilityGate>
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource CompactHint}" Text="{loc:Text DvdReplace.AlignmentHint}" Margin="0,2,0,6" />
+                                <controls:VisibilityGate IsOpen="{Binding IsTextureMatching}">
+                                    <WrapPanel>
+                                        <StackPanel Width="214" Margin="0,4,20,0" IsEnabled="True">
+                                            <Grid>
+                                                <TextBlock Text="{loc:Text DvdReplace.LocalIterations}" Style="{StaticResource InlineText}" />
+                                                <TextBlock Text="{Binding LocalIterations}" Style="{StaticResource RowText}" HorizontalAlignment="Right" />
+                                            </Grid>
+                                            <Slider Style="{StaticResource ToneSlider}" Minimum="1" Maximum="32" TickFrequency="1"
+                                                    Value="{Binding LocalIterations}" IsSnapToTickEnabled="True" AutomationProperties.Name="{loc:Text DvdReplace.LocalIterations}" />
+                                        </StackPanel>
+                                        <StackPanel Width="214" Margin="0,4,20,0" IsEnabled="{Binding RefineTexture}">
+                                            <Grid>
+                                                <TextBlock Text="{loc:Text DvdReplace.MacroIterations}" Style="{StaticResource InlineText}" />
+                                                <TextBlock Text="{Binding MacroIterations}" Style="{StaticResource RowText}" HorizontalAlignment="Right" />
+                                            </Grid>
+                                            <Slider Style="{StaticResource ToneSlider}" Minimum="0" Maximum="64" TickFrequency="1"
+                                                    Value="{Binding MacroIterations}" IsSnapToTickEnabled="True" AutomationProperties.Name="{loc:Text DvdReplace.MacroIterations}" />
+                                        </StackPanel>
+                                        <StackPanel Width="214" Margin="0,4,20,0" IsEnabled="{Binding ParallelMatching}">
+                                            <Grid>
+                                                <TextBlock Text="{loc:Text DvdReplace.WorkerCount}" Style="{StaticResource InlineText}" />
+                                                <TextBlock Text="{Binding WorkerCount}" Style="{StaticResource RowText}" HorizontalAlignment="Right" />
+                                            </Grid>
+                                            <Slider Style="{StaticResource ToneSlider}" Minimum="0" Maximum="{Binding MaxWorkers}" TickFrequency="1"
+                                                    Value="{Binding WorkerCount}" IsSnapToTickEnabled="True" AutomationProperties.Name="{loc:Text DvdReplace.WorkerCount}" />
+                                        </StackPanel>
+                                        <StackPanel Width="214" Margin="0,4,20,0" IsEnabled="{Binding DenseReorder}" ToolTip="{loc:Text DvdReplace.DenseHint}">
+                                            <Grid>
+                                                <TextBlock Text="{loc:Text DvdReplace.DenseThreshold}" Style="{StaticResource InlineText}" />
+                                                <TextBlock Text="{Binding DenseThreshold, StringFormat={}{0}%}" Style="{StaticResource RowText}" HorizontalAlignment="Right" />
+                                            </Grid>
+                                            <Slider Style="{StaticResource ToneSlider}" Minimum="0" Maximum="100" TickFrequency="1"
+                                                    Value="{Binding DenseThreshold}" IsSnapToTickEnabled="True" AutomationProperties.Name="{loc:Text DvdReplace.DenseThreshold}" />
+                                        </StackPanel>
+                                    </WrapPanel>
+                                </controls:VisibilityGate>
+                            </StackPanel>
+                        </Expander>
+                    </controls:VisibilityGate>
+                    <WrapPanel Margin="0,4,0,0">
+                        <StackPanel Margin="0,0,24,4" IsEnabled="{Binding UsesCustomGranularity}">
+                            <TextBlock Text="{loc:Text DvdReplace.TableLocation}" Style="{StaticResource FieldLabel}" />
+                            <ComboBox Style="{StaticResource CompactComboBox}" MinWidth="256" SelectedIndex="{Binding TableLocationIndex}"
+                                      AutomationProperties.Name="{loc:Text DvdReplace.TableLocation}">
+                                <ComboBoxItem Content="{loc:Text DvdReplace.Inner}" />
+                                <ComboBoxItem Content="{loc:Text DvdReplace.Outer}" />
+                                <ComboBoxItem Content="{loc:Text DvdReplace.Mirror}" />
+                                <ComboBoxItem Content="{loc:Text DvdReplace.Split}" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,24,4" MinWidth="136">
+                            <TextBlock Text="{loc:Text DvdReplace.TableSize}" Style="{StaticResource FieldLabel}" />
+                            <TextBlock Style="{StaticResource BodyText}" Text="{Binding TableUsage.Total}" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,24,4" MinWidth="122">
+                            <TextBlock Text="{loc:Text DvdReplace.TableInnerTotal}" Style="{StaticResource FieldLabel}" />
+                            <TextBlock Style="{StaticResource BodyText}" Text="{Binding TableUsage.Inner}" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,0,4" MinWidth="122">
+                            <TextBlock Text="{loc:Text DvdReplace.TableOuterTotal}" Style="{StaticResource FieldLabel}" />
+                            <TextBlock Style="{StaticResource BodyText}" Text="{Binding TableUsage.Outer}" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource CompactHint}" Text="{Binding TableUsage.Note}" Margin="0,4,0,0" />
+                    <controls:VisibilityGate IsOpen="{Binding UsesCustomGranularity}">
+                        <StackPanel>
+                            <controls:VisibilityGate IsOpen="{Binding ShowMirrorNote}">
+                                <TextBlock Style="{StaticResource CompactHint}" Text="{loc:Text DvdReplace.TableMirroredNote}" Margin="0,4,0,0" />
+                            </controls:VisibilityGate>
+                            <controls:VisibilityGate IsOpen="{Binding ShowSplitNote}">
+                                <TextBlock Style="{StaticResource CompactHint}" Foreground="{DynamicResource WarningBrush}"
+                                           Text="{loc:Text DvdReplace.TableSplitNote}" Margin="0,4,0,0" />
+                            </controls:VisibilityGate>
+                        </StackPanel>
+                    </controls:VisibilityGate>
+                    <Expander IsExpanded="{Binding ShowTableDetails}" Header="{loc:Text DvdReplace.TableDetail}" Margin="0,2,0,4">
+                        <StackPanel Margin="0,6,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.7*" />
+                                    <ColumnDefinition Width="1.55*" />
+                                    <ColumnDefinition Width="1.2*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="1.1*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="{loc:Text DvdReplace.TablePart}" />
+                                <TextBlock Grid.Column="1" Style="{StaticResource FieldLabel}" Text="LBA" />
+                                <TextBlock Grid.Column="2" Style="{StaticResource FieldLabel}" Text="{loc:Text DvdReplace.TableContent}" TextAlignment="Right" />
+                                <TextBlock Grid.Column="3" Style="{StaticResource FieldLabel}" Text="{loc:Text DvdReplace.TableDisk}" TextAlignment="Right" />
+                                <TextBlock Grid.Column="4" Style="{StaticResource FieldLabel}" Text="{loc:Text DvdReplace.TableWidth}" TextAlignment="Right" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding TableUsage.Rows}" HorizontalContentAlignment="Stretch">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,2,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.7*" />
+                                                <ColumnDefinition Width="1.55*" />
+                                                <ColumnDefinition Width="1.2*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="1.1*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Style="{StaticResource BodyText}" Text="{Binding Name}" />
+                                            <TextBlock Grid.Column="1" Style="{StaticResource BodyText}" Text="{Binding Lba}" />
+                                            <TextBlock Grid.Column="2" Style="{StaticResource BodyText}" Text="{Binding Content}" TextAlignment="Right" />
+                                            <TextBlock Grid.Column="3" Style="{StaticResource BodyText}" Text="{Binding Allocated}" TextAlignment="Right" />
+                                            <TextBlock Grid.Column="4" Style="{StaticResource BodyText}" Text="{Binding Width}" TextAlignment="Right" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <controls:VisibilityGate IsOpen="{Binding UsesCustomGranularity}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource CompactHint}" Text="{loc:Text DvdReplace.TableInfo}" Margin="0,5,0,8" />
+                                    <WrapPanel>
+                                        <Button Style="{StaticResource CompactButton}" Content="{loc:Text DvdReplace.TableExact}"
+                                                Command="{Binding MeasureArchiveCommand}" CommandParameter="exact" />
+                                        <controls:VisibilityGate IsOpen="{Binding MeasureArchiveCommand.IsRunning}">
+                                            <Button Style="{StaticResource CompactButton}" Content="{loc:Text DvdReplace.TableCancel}" Margin="8,0,0,0"
+                                                    Command="{Binding MeasureArchiveCancelCommand}" />
+                                        </controls:VisibilityGate>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </controls:VisibilityGate>
+                        </StackPanel>
+                    </Expander>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="5*" MaxWidth="326" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="6*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Background="{DynamicResource DiscCanvasBackdropBrush}" BorderBrush="{DynamicResource DividerBrush}"
+                                BorderThickness="1" CornerRadius="{StaticResource RadiusPanel}" Padding="12">
+                            <Viewbox Stretch="Uniform">
+                                <controls:DvdWriteMap AutomationProperties.Name="{loc:Text DvdReplace.Region}" />
+                            </Viewbox>
+                        </Border>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <UniformGrid Columns="2">
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="{loc:Text DvdReplace.Start}" Style="{StaticResource FieldLabel}" />
+                                    <TextBox Style="{StaticResource CompactTextBox}" AutomationProperties.Name="{loc:Text DvdReplace.Start}"
+                                             Text="{Binding StartPercent, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="8,0,0,0">
+                                    <TextBlock Text="{loc:Text DvdReplace.End}" Style="{StaticResource FieldLabel}" />
+                                    <TextBox Style="{StaticResource CompactTextBox}" AutomationProperties.Name="{loc:Text DvdReplace.End}"
+                                             Text="{Binding EndPercent, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                            </UniformGrid>
+                            <TextBlock Text="{loc:Text DvdReplace.RegionHint}" Style="{StaticResource CompactHint}" Margin="0,6,0,14" />
+                            <WrapPanel>
+                                <Ellipse Style="{StaticResource LegendDot}" Fill="{DynamicResource DiscSelectionBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{loc:Text DvdReplace.WriteBand}" Style="{StaticResource LegendLabel}" Margin="0,0,16,0" />
+                                <Ellipse Style="{StaticResource LegendDot}" Fill="{DynamicResource WarningBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{loc:Text DvdReplace.SafeZones}" Style="{StaticResource LegendLabel}" />
+                            </WrapPanel>
+                            <Grid Margin="0,8,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*" MaxWidth="200" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="3*" />
+                                </Grid.ColumnDefinitions>
+                                <controls:SegmentedControl LabelA="{loc:Text DvdReplace.Brush}" LabelB="{loc:Text DvdReplace.Eraser}"
+                                                           IsSecondSelected="{Binding IsEraser}" VerticalAlignment="Center"
+                                                           AutomationProperties.Name="{loc:Text DvdReplace.SafeZones}" />
+                                <StackPanel Grid.Column="2">
+                                    <Grid>
+                                        <TextBlock Text="{loc:Text DvdReplace.BrushSize}" Style="{StaticResource InlineText}" />
+                                        <TextBlock Text="{Binding BrushSize, StringFormat={}{0} px}"
+                                                   HorizontalAlignment="Right" Style="{StaticResource RowText}" />
+                                    </Grid>
+                                    <Slider Style="{StaticResource ToneSlider}" Minimum="2" Maximum="100"
+                                            Value="{Binding BrushSize}" TickFrequency="1" IsSnapToTickEnabled="True"
+                                            AutomationProperties.Name="{loc:Text DvdReplace.BrushSize}" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="{loc:Text DvdReplace.ZoneHint}" Style="{StaticResource CompactHint}" Margin="0,4,0,8" />
+                            <WrapPanel>
+                                <Button Style="{StaticResource CompactButton}" Content="{loc:Text DvdReplace.LoadMap}"
+                                        Command="{Binding LoadMapCommand}" Margin="0,0,8,6" />
+                                <Button Style="{StaticResource CompactButton}" Content="{loc:Text DvdReplace.UndoZone}"
+                                        Command="{Binding UndoZoneCommand}" Margin="0,0,8,6" />
+                                <Button Style="{StaticResource CompactButton}" Content="{loc:Text DvdReplace.ClearZones}"
+                                        Command="{Binding ClearZonesCommand}" Margin="0,0,0,6" />
+                            </WrapPanel>
+                            <controls:VisibilityGate IsOpen="{Binding LoadMapCommand.IsRunning}">
+                                <ProgressBar Style="{StaticResource CompactProgressBar}" IsIndeterminate="True" />
+                            </controls:VisibilityGate>
+                        </StackPanel>
+                    </Grid>
+                    <WrapPanel Margin="0,14,0,0">
+                        <Button Style="{StaticResource PrimaryButton}" Content="{loc:Text DvdReplace.Pack}"
+                                Command="{Binding PackCommand}" Margin="0,0,10,0" />
+                        <Button Style="{StaticResource SecondaryButton}" Content="{loc:Text DvdReplace.SendToBurn}"
+                                Command="{Binding SendToBurnCommand}" ToolTip="{loc:Text DvdReplace.SendHint}" />
+                    </WrapPanel>
                 </StackPanel>
             </controls:SectionCard>
 
             <controls:MonitorCard Title="{loc:Text DvdReplace.Compare}" IconKind="Eye">
+                <controls:MonitorCard.Actions>
+                    <Button Style="{StaticResource CompactButton}" Content="{loc:Text DvdReplace.Readback}"
+                            Command="{Binding ReadbackCommand}" IsEnabled="{Binding CanEdit}" />
+                </controls:MonitorCard.Actions>
                 <StackPanel Margin="16">
-                    <WrapPanel Margin="0,0,0,12" IsEnabled="{Binding CanEdit}">
-                        <Button Style="{StaticResource CompactButton}" Content="{loc:Text DvdReplace.Readback}"
-                                Command="{Binding ReadbackCommand}" Margin="0,0,12,0" />
-                        <CheckBox Content="{loc:Text DvdReplace.Difference}" IsChecked="{Binding ShowDifference}"
-                                  IsEnabled="{Binding HasDifference}" Style="{StaticResource CompactCheckBox}"
-                                  Margin="0,0,12,0" />
-                        <Slider Width="130" Minimum="300" Maximum="1200" Value="{Binding ComparisonSize}"
-                                TickFrequency="150" IsSnapToTickEnabled="True" IsEnabled="{Binding HasComparison}"
-                                AutomationProperties.Name="{loc:Text DvdReplace.Zoom}"
-                                ToolTip="{loc:Text DvdReplace.Zoom}" VerticalAlignment="Center" />
-                    </WrapPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="12" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <controls:MonitorCard Title="{loc:Text DvdReplace.Before}" IconKind="Disc">
-                            <ScrollViewer x:Name="BeforeScroll" Height="300" HorizontalScrollBarVisibility="Auto"
-                                          VerticalScrollBarVisibility="Auto" ScrollChanged="ComparisonScrollChanged">
-                                <Image Width="{Binding ComparisonSize}" Height="{Binding ComparisonSize}"
-                                       Source="{Binding BeforeImage}" Stretch="Uniform" />
-                            </ScrollViewer>
-                        </controls:MonitorCard>
-                        <controls:MonitorCard Grid.Column="2" IconKind="Disc">
-                            <controls:MonitorCard.Style>
-                                <Style TargetType="controls:MonitorCard" BasedOn="{StaticResource {x:Type controls:MonitorCard}}">
-                                    <Setter Property="Title" Value="{loc:Text DvdReplace.After}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ShowDifference}" Value="True">
-                                            <Setter Property="Title" Value="{loc:Text DvdReplace.DifferenceImage}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </controls:MonitorCard.Style>
-                            <ScrollViewer x:Name="AfterScroll" Height="300" HorizontalScrollBarVisibility="Auto"
-                                          VerticalScrollBarVisibility="Auto" ScrollChanged="ComparisonScrollChanged">
-                                <Image Width="{Binding ComparisonSize}" Height="{Binding ComparisonSize}"
-                                       Source="{Binding ComparedImage}" Stretch="Uniform" />
-                            </ScrollViewer>
-                        </controls:MonitorCard>
-                    </Grid>
+                    <controls:VisibilityGate IsOpen="{Binding HasComparison}" Inverted="True">
+                        <TextBlock Text="{loc:Text DvdReplace.CompareInputs}" Style="{StaticResource HintText}" />
+                    </controls:VisibilityGate>
+                    <controls:VisibilityGate IsOpen="{Binding HasComparison}">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,12" IsEnabled="{Binding CanEdit}">
+                                <CheckBox Content="{loc:Text DvdReplace.Difference}" IsChecked="{Binding ShowDifference}"
+                                          IsEnabled="{Binding HasDifference}" Style="{StaticResource CompactCheckBox}"
+                                          VerticalAlignment="Center" Margin="0,0,20,0" />
+                                <TextBlock Text="{loc:Text DvdReplace.Zoom}" Style="{StaticResource InlineText}"
+                                           VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <Slider Style="{StaticResource ToneSlider}" Width="130" Minimum="300" Maximum="1200"
+                                        Value="{Binding ComparisonSize}" TickFrequency="150" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{loc:Text DvdReplace.Zoom}" />
+                            </WrapPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <controls:MonitorCard Title="{loc:Text DvdReplace.Before}" IconKind="Disc">
+                                    <ScrollViewer x:Name="BeforeScroll" Height="300" HorizontalScrollBarVisibility="Auto"
+                                                  VerticalScrollBarVisibility="Auto" ScrollChanged="ComparisonScrollChanged">
+                                        <Image Width="{Binding ComparisonSize}" Height="{Binding ComparisonSize}"
+                                               Source="{Binding BeforeImage}" Stretch="Uniform" />
+                                    </ScrollViewer>
+                                </controls:MonitorCard>
+                                <controls:MonitorCard Grid.Column="2" IconKind="Disc">
+                                    <controls:MonitorCard.Style>
+                                        <Style TargetType="controls:MonitorCard" BasedOn="{StaticResource {x:Type controls:MonitorCard}}">
+                                            <Setter Property="Title" Value="{loc:Text DvdReplace.After}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowDifference}" Value="True">
+                                                    <Setter Property="Title" Value="{loc:Text DvdReplace.DifferenceImage}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </controls:MonitorCard.Style>
+                                    <ScrollViewer x:Name="AfterScroll" Height="300" HorizontalScrollBarVisibility="Auto"
+                                                  VerticalScrollBarVisibility="Auto" ScrollChanged="ComparisonScrollChanged">
+                                        <Image Width="{Binding ComparisonSize}" Height="{Binding ComparisonSize}"
+                                               Source="{Binding ComparedImage}" Stretch="Uniform" />
+                                    </ScrollViewer>
+                                </controls:MonitorCard>
+                            </Grid>
+                        </StackPanel>
+                    </controls:VisibilityGate>
                 </StackPanel>
             </controls:MonitorCard>
         </StackPanel>

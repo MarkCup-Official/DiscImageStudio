@@ -4,6 +4,12 @@
 
 ### 中文
 
+- DVD 混排支持滑动双扇区窗口和跨窗口占用检查，高密度下可按颜色、明暗与纹理重排数据。新增可调的迭代次数、并行线程数、螺旋轨道、重排阈值、偏移精度和地址表压缩选项。WGD6 地址表支持共享起始扇区、位压缩、连续段和无损压缩。生成后显示实际表长。盘内 Setup 合并重叠读取，旧版扇区表由桌面端处理。
+- 新增 0–100% 混排倾向。纹理匹配支持多核评分与多尺度颜色、亮度迭代。盘内 Setup 根据地址密度、传输速度和跳读开销调整预读，支持读错时拆分请求、多缓冲还原和剩余时间预估。
+- DVD 后处理新增地址表存储位置。可选内圈、外圈、双重备份或平分，每份表或分片独立校验 SHA-256。新增可展开的系统、Setup 和地址表占用明细，按盘片轨道预估内外圈宽度。
+- DVD 后处理自动填入原始绘图 ISO 和同目录的 `_with-data.iso` 路径。新增「发送至流式刻录」，可在刻录页确认后原样写入成品 ISO。
+- 生成 DVD 后处理 ISO 时遇到同名文件会先询问是否覆盖。新镜像写入成功后再替换原文件，取消或失败时保留原文件。
+- DVD 后处理沿用工作区的主题和盘面预览，可选择纹理匹配或纯随机写入，默认 128 字节并允许跨扇区。支持指定写入圆环、调节笔刷大小、涂抹安全区、擦除和撤销。可为单进度条的盘内 Setup 命名，选择解压到指定位置或直接打开，并在制盘时预设打开动作。安全区可跨过最内圈，文件系统、读取器和索引照常写入。修正 RGBK 回读图的上下方向。
 - 新增「数据替换后处理」工作区。支持按纹理或随机将文件混排到 DVD 绘图 ISO，匹配粒度为 1–2048 字节，可跨扇区。页面提供处理前后回读、同步缩放和差异图，成品可搭载内置恢复器或自定义读取程序。
 - 彩色 DVD 后处理按 RGBK 面积混色和三色波段响应评分，自动禁用黑白专用读盘保护。制作和回读进度显示在任务条及日志中。
 - 从上游 Issue 与 Discussions「贡献参数」区收录 18 套同时提供 MID 与圈码的参数：4 套 CD、12 套 DVD 与 2 套蓝光，包括惠普、联想、PHILIPS、SONY、香蕉、RONEVER、VPL、Mr.DATA、徕德、威宝、三菱与铼德等盘片。
@@ -11,6 +17,12 @@
 
 ### English
 
+- Sliding two-sector DVD windows share occupied ranges. Dense layouts can reorder equal-length groups by color, brightness and texture. Configure iteration limits, parallel workers, spiral geometry, fill threshold, offset precision and table compression. WGD6 shares sector addresses and packs offsets and runs with optional lossless compression. The UI reports the authored table size. Setup merges overlapping reads. Desktop tools retain legacy sector table support.
+- Select a 0–100% grouping preference. Texture placement now uses parallel scoring with optional multiscale color and brightness refinement. Setup adapts read-ahead to density, transfer speed and seek cost, retries smaller reads, pipelines recovery and displays estimated time remaining.
+- Choose inner, outer, mirrored or split address tables for DVD post-processing. Each copy or part has its own SHA-256 checksum. Expand the usage estimate to see sector ranges and radial widths for the filesystem, Setup and address tables.
+- DVD post-processing fills in the exported ISO and suggests a sibling `_with-data.iso` file. Use Send to streaming burn to review and write the finished ISO as-is.
+- DVD post-processing now asks before overwriting an existing ISO in the desktop app. The original file remains in place until the replacement is complete.
+- DVD post-processing uses the workspace theme and disc preview. Choose texture matching or random placement, with 128-byte fragments and cross-sector matching enabled by default. Set radial limits and paint protected areas with a resizable brush, eraser and undo. The built-in Setup has a single progress bar. Disc authors can name it, choose extraction or direct opening, and preset which media or folder to open. Protected areas can overlap the inner filesystem, reader and index without blocking their creation. Corrected the vertical orientation of RGBK read-back images.
 - Added the Data replacement workspace for DVD artwork ISOs. It supports texture-matched and random placement, 1–2048 byte fragments, optional cross-sector matching, and synchronized before/after and difference previews. The resulting ISO can carry the built-in recovery tool or a custom reader.
 - Color DVD post-processing scores all three color bands through the RGBK area mixer and disables monochrome read protection for RGBK inputs. Packing and read-back progress appear in the job dock and log.
 - Collected 18 measured parameter sets from the upstream Issues and Discussions "Contribute parameters" area that provide both MID and inner ring code: 4 CD, 12 DVD, and 2 Blu-ray presets covering HP, Lenovo, PHILIPS, SONY, Banana, RONEVER, VPL, Mr.DATA, ARITA, Verbatim, Mitsubishi, and RITEK media.

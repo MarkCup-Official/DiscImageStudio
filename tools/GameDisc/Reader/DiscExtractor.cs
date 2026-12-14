@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Threading;
 
 namespace DiscImageStudio.Dvd.PostProcessing;
@@ -11,17 +12,18 @@ internal static class DiscExtractor
     {
         foreach (string part in name.TrimEnd('/').Split('/'))
         {
-            string stem = part.Split('.')[0].ToUpperInvariant();
-            if (part.Length == 0 || part == "." || part == ".." || part.EndsWith(".") || part.EndsWith(" ") || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && char.IsDigit(stem[3])))
+            if (!DvdReaderProfile.ValidPart(part))
                 throw new InvalidDataException("Invalid game file name: " + name);
         }
     }
 
-    internal static void Extract(DiscReader reader, string target, Action<int> progress, CancellationToken cancel)
+    internal static string Extract(DiscReader reader, string target, Action<double> progress, CancellationToken cancel,
+        bool mediaOnly = false)
     {
         target = Path.GetFullPath(target);
         if (File.Exists(target) || Directory.Exists(target))
-            throw new IOException("目标已存在，请选择一个新的恢复目录。");
+            throw new IOException("目标已存在，请选择一个新的解压目录。");
+        target = target.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string parent = Path.GetDirectoryName(target);
         Directory.CreateDirectory(parent);
         string stage = Path.Combine(parent, ".game-install-" + Guid.NewGuid().ToString("N"));
@@ -34,9 +36,16 @@ internal static class DiscExtractor
                 reader.Recover(package, progress, cancel);
                 using (var zip = new ZipArchive(package, ZipArchiveMode.Read, true))
                 {
-                    int i = 0;
-                    foreach (var entry in zip.Entries)
+                    var selected = reader.Info.Reader.HasMedia ? zip.GetEntry(reader.Info.Reader.Media) : null;
+                    if ((reader.Info.Reader.HasMedia || mediaOnly) && selected == null)
+                        throw new InvalidDataException("指定的媒体不在文件包中。");
+                    var buffer = new byte[128 * 1024];
+                    int count = mediaOnly ? 1 : zip.Entries.Count;
+                    long total = mediaOnly ? selected!.Length : zip.Entries.Sum(entry => entry.Length);
+                    long written = 0;
+                    for (int i = 0; i < count; i++)
                     {
+                        var entry = mediaOnly ? selected! : zip.Entries[i];
                         cancel.ThrowIfCancellationRequested();
                         string name = entry.FullName;
                         ValidateMember(name);
@@ -48,12 +57,18 @@ internal static class DiscExtractor
                         else
                         {
                             Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                            using (var source = entry.Open())
-                            using (var file = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                                source.CopyTo(file);
+                            using var source = entry.Open();
+                            using var file = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                            for (int n; (n = source.Read(buffer, 0, buffer.Length)) > 0;)
+                            {
+                                cancel.ThrowIfCancellationRequested();
+                                file.Write(buffer, 0, n);
+                                written += n;
+                                if (total > 0) progress(85 + 14.0 * written / total);
+                            }
                         }
 
-                        progress(85 + ++i * 14 / zip.Entries.Count);
+                        if (total == 0) progress(85 + (i + 1) * 14.0 / count);
                     }
                 }
             }
@@ -61,6 +76,7 @@ internal static class DiscExtractor
             cancel.ThrowIfCancellationRequested();
             Directory.Move(stage, target);
             progress(100);
+            return target;
         }
         finally
         {

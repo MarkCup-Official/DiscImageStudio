@@ -74,6 +74,36 @@ if (args is ["--test-dvd-read-compatibility"])
     return;
 }
 
+if (args is ["--test-dvd-match", var drawingIso])
+{
+    DvdOptimizationTests.CompareWorkers(Path.GetFullPath(drawingIso), 4096);
+    return;
+}
+
+if (args is ["--test-dvd-address-table", var sourceDrawing, var payloadFile])
+{
+    WpfTestHost.Run(() => DvdAddressTableTests.FullDisc(Path.GetFullPath(sourceDrawing), Path.GetFullPath(payloadFile)));
+    return;
+}
+
+if (args is ["--test-dvd-processed-burn", var artworkIso, var processedIso])
+{
+    WpfTestHost.Run(() => DvdProcessedBurnTests.Run(Path.GetFullPath(artworkIso), Path.GetFullPath(processedIso)));
+    return;
+}
+
+if (args is ["--test-dvd-default", var drawingPath, var packagePath])
+{
+    DvdSlidingTests.FullSize(Path.GetFullPath(drawingPath), Path.GetFullPath(packagePath));
+    return;
+}
+
+if (args is ["--test-dvd-sliding"])
+{
+    DvdSlidingTests.Run();
+    return;
+}
+
 if (args is ["--test-dvd-data-replacement"])
 {
     DvdDataReplacementViewTests.Run();

@@ -20,7 +20,10 @@ internal static class WhiteCodec
     };
     static readonly byte[] Digits = MakeDigits();
     static readonly byte[][] Masks = MakeMasks();
-    static readonly int[] Combinations = new int[715], Ranks = new int[8192];
+#if !SETUP
+    static readonly int[] Combinations = new int[715];
+#endif
+    static readonly int[] Ranks = new int[8192];
     static WhiteCodec()
     {
         for (int i = 0; i < Ranks.Length; i++)
@@ -32,7 +35,9 @@ internal static class WhiteCodec
                     for (int d = c + 1; d < 13; d++)
                     {
                         int bits = (1 << a) | (1 << b) | (1 << c) | (1 << d);
+#if !SETUP
                         Combinations[rank] = bits;
+#endif
                         Ranks[bits] = rank++;
                     }
     }
@@ -94,12 +99,17 @@ internal static class WhiteCodec
         return masks;
     }
 
-    // With slots supplied, also leave decoded Q bytes in the buffer on readback.
-    internal static int Scan(byte[] data, int bytes, uint lba, uint psn, int[]? slots, bool readback)
+    internal static bool Allowed(byte[]? allowed, uint lba)
+        => allowed == null || (allowed[lba >> 3] & (1 << (int)(lba & 7))) != 0;
+
+    // The author and reader must enumerate exactly the same white slots.
+    internal static int Scan(byte[] data, int bytes, uint lba, uint psn, int[]? slots, bool readback, byte[]? allowed = null)
     {
         int count = 0;
         for (int pos = 0; pos < bytes; pos += Sector, lba++)
         {
+            if (!Allowed(allowed, lba))
+                continue;
             byte[] mask = Masks[((lba + psn) >> 4) & 15];
             for (int k = 0; k < Sector; k++)
             {
@@ -130,12 +140,14 @@ internal static class WhiteCodec
         return m == 0 || m == 16 || m == 32 || m == 64 || m == 128 || m == 256;
     }
 
+#if !SETUP
     // Set a formerly white symbol directly in the ISO domain, preserving its LBA mask.
     static void Mark(byte[] buf, int at, int symbol)
     {
         buf[at] ^= (byte)(White ^ Symbols[symbol]);
     }
 
+#endif
     static int ReadDigit(byte[] buf, int at)
     {
         int d = Digits[buf[at]];
@@ -144,11 +156,13 @@ internal static class WhiteCodec
         return d;
     }
 
+#if !SETUP
     static void SparseWrite(byte[] buf, int[] slots, int start, int width, int value)
     {
         Mark(buf, slots[start + value % width], value / width);
     }
 
+#endif
     static byte SparseRead(byte[] buf, int[] slots, int start, int width)
     {
         int value = -1;
@@ -167,6 +181,7 @@ internal static class WhiteCodec
         return (byte)value;
     }
 
+#if !SETUP
     static void DenseWrite(byte[] buf, int[] slots, int start, int value)
     {
         int selection = Combinations[value % 715];
@@ -179,6 +194,7 @@ internal static class WhiteCodec
             }
     }
 
+#endif
     static uint DenseRead(byte[] buf, int[] slots, int start)
     {
         int selection = 0, symbols = 0;
@@ -200,17 +216,20 @@ internal static class WhiteCodec
         return value;
     }
 
+#if !SETUP
     internal static void Put32(byte[] b, int p, uint v)
     {
         for (int i = 0; i < 4; i++)
             b[p + i] = (byte)(v >> (8 * i));
     }
 
+#endif
     internal static uint Get32(byte[] b, int p)
     {
         return BitConverter.ToUInt32(b, p);
     }
 
+#if !SETUP
     internal static void WriteBlock(byte[] buf, int[] slots, int count, int mode, byte[] payload, int length, uint next)
     {
         byte[] h =
@@ -235,6 +254,7 @@ internal static class WhiteCodec
         Transfer(buf, slots, count, mode, payload, length, false);
     }
 
+#endif
     internal static byte[] ReadBlock(byte[] buf, int[] slots, int count, int mode, long left, out uint next)
     {
         if (count < HeaderSlots)
@@ -261,21 +281,28 @@ internal static class WhiteCodec
         {
             if (mode != 0)
             {
+#if !SETUP
                 if (reading)
+#endif
                     payload[i] = SparseRead(buf, slots, start, mode);
+#if !SETUP
                 else
                     SparseWrite(buf, slots, start, mode, payload[i]);
+#endif
             }
             else
             {
                 int offset = i * 7, n = Math.Min(7, length - offset);
                 ulong value = 0;
+#if !SETUP
                 if (reading)
+#endif
                 {
                     value = ((ulong)DenseRead(buf, slots, start) << 28) | DenseRead(buf, slots, start + 13);
                     for (int j = 0; j < n; j++)
                         payload[offset + j] = (byte)(value >> (48 - 8 * j));
                 }
+#if !SETUP
                 else
                 {
                     for (int j = 0; j < n; j++)
@@ -283,6 +310,7 @@ internal static class WhiteCodec
                     DenseWrite(buf, slots, start, (int)(value >> 28));
                     DenseWrite(buf, slots, start + 13, (int)(value & 0xfffffff));
                 }
+#endif
             }
 
             start += step;

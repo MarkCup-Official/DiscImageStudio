@@ -382,7 +382,7 @@ public partial class ExportViewModel : ObservableObject
             DvdHybridStreamingPlan? plan = DvdRgbkProject.PrepareHybrid(rgbkOptions, _state);
             if (await _shell.RunImageJobAsync(L.T("DvdRgbk.Generating"), raw,
                     (progress, token) => ExportRgbk(compositePath, raw, rgbkOptions, plan, progress, token)))
-                _state.DvdIsoPath = raw;
+                DvdExported(raw);
             return;
         }
 
@@ -403,7 +403,13 @@ public partial class ExportViewModel : ObservableObject
             !string.IsNullOrWhiteSpace(_state.DvdDataDirectory) && _state.DvdFilesAtOuterRing);
         if (await _shell.RunImageJobAsync(L.T("正在生成 DVD ISO…"), output,
                 (progress, token) => DvdImageGenerator.Generate(request, progress, token), request.ToString()))
-            _state.DvdIsoPath = output;
+            DvdExported(output);
+    }
+
+    private void DvdExported(string output)
+    {
+        _state.DvdIsoPath = output;
+        _shell.DataReplacement.ApplyExportPath(output, regenerated: true);
     }
 
     private DiscImageResult ExportRgbk(string compositePath, string path, DvdStreamingOptions options,

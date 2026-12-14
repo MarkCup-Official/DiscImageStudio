@@ -24,6 +24,7 @@ public partial class BurnViewModel : ObservableObject
     private int _burnWriteSpeedRefreshRevision;
     private int _burnPreparationRevision;
     private string? _sourceIdentity;
+    private DvdProcessedImage? _processedIso;
     private bool _isPreparingBurn;
     // The speeds the current disc reported, kept so the status line can be re-worded after a
     // language switch without touching the drive again.
@@ -130,6 +131,7 @@ public partial class BurnViewModel : ObservableObject
                 OnPropertyChanged(nameof(DvdReadCompatibility));
                 OnPropertyChanged(nameof(DvdReadCompatibilityMode));
                 OnPropertyChanged(nameof(IsDvdRgbk));
+                OnPropertyChanged(nameof(ShowDvdCompatibility));
                 OnPropertyChanged(nameof(CanEditDvdReadCompatibility));
                 UpdateSourceSummary();
             }
@@ -165,6 +167,27 @@ public partial class BurnViewModel : ObservableObject
     public RelayCommand CancelBurnCommand { get; }
 
     public bool IsSetupEnabled => !_shell.IsBusy && !_isPreparingBurn;
+    public string PageHint => UsesProcessedIso ? L.T("DvdReplace.BurnHint") : L.T("Xaml.StreamDataDirectlyToDisc");
+    public bool UsesProcessedIso => _processedIso != null;
+    public bool ShowDvdCompatibility => IsDvdBurn && !UsesProcessedIso && !IsDvdRgbk;
+
+    internal void SetProcessedIso(DvdProcessedImage? image)
+    {
+        if (UseCalibrationPattern || (image == null && !UsesProcessedIso))
+            return;
+        _processedIso = image;
+        AllowRewritableOverwrite = false;
+        OnPropertyChanged(nameof(UsesProcessedIso));
+        OnPropertyChanged(nameof(PageHint));
+        OnFamilyInputsChanged();
+    }
+
+    [RelayCommand]
+    private void UseProject()
+    {
+        if (IsSetupEnabled)
+            SetProcessedIso(null);
+    }
 
     /// <summary>Exposed for the view's two-way bindings to the shared parameters, so the page
     /// can bind this view model directly like every other workspace page.</summary>
@@ -175,10 +198,10 @@ public partial class BurnViewModel : ObservableObject
     {
         get => UseCalibrationPattern
             ? _shell.Calibration.Target?.Parameters.DvdReadCompatibility ?? false
-            : !IsDvdRgbk && _state.DvdReadCompatibility;
+            : !UsesProcessedIso && !IsDvdRgbk && _state.DvdReadCompatibility;
         set
         {
-            if (!UseCalibrationPattern && !IsDvdRgbk) _state.DvdReadCompatibility = value;
+            if (!UseCalibrationPattern && !UsesProcessedIso && !IsDvdRgbk) _state.DvdReadCompatibility = value;
         }
     }
 
@@ -190,26 +213,26 @@ public partial class BurnViewModel : ObservableObject
             : _state.DvdReadCompatibilityMode;
         set
         {
-            if (!UseCalibrationPattern && !IsDvdRgbk) _state.DvdReadCompatibilityMode = value;
+            if (!UseCalibrationPattern && !UsesProcessedIso && !IsDvdRgbk) _state.DvdReadCompatibilityMode = value;
         }
     }
 
-    public bool CanEditDvdReadCompatibility => !UseCalibrationPattern && IsSetupEnabled && !IsDvdRgbk;
+    public bool CanEditDvdReadCompatibility => !UseCalibrationPattern && !UsesProcessedIso && IsSetupEnabled && !IsDvdRgbk;
 
-    public bool IsCdRgbk => !UseCalibrationPattern && _shell.CurrentProject?.IsCd == true && _state.CdUseRgbk;
+    public bool IsCdRgbk => !UseCalibrationPattern && !UsesProcessedIso && _shell.CurrentProject?.IsCd == true && _state.CdUseRgbk;
 
     private bool IsCdRgbkAvailable => CdRgbkProject.IsAvailable(_shell.CurrentProject, _state);
-    public bool ShowCdRgbkMode => !UseCalibrationPattern && _shell.CurrentProject?.IsCd == true;
+    public bool ShowCdRgbkMode => !UseCalibrationPattern && !UsesProcessedIso && _shell.CurrentProject?.IsCd == true;
     public bool CanEditCdRgbkMode => IsSetupEnabled && (IsCdRgbk || IsCdRgbkAvailable);
     public bool ShowCdRgbkHint => IsCdRgbk || !IsCdRgbkAvailable;
 
     public string CdRgbkHint => IsCdRgbkAvailable
         ? CdRgbkProject.ViewingHint : CdRgbkProject.UnavailableReason(_state);
 
-    public bool IsDvdRgbk => IsDvdBurn && !UseCalibrationPattern && _state.DvdUseRgbk;
+    public bool IsDvdRgbk => IsDvdBurn && !UsesProcessedIso && !UseCalibrationPattern && _state.DvdUseRgbk;
 
     private bool IsDvdRgbkAvailable => DvdRgbkProject.IsAvailable(_shell.CurrentProject, _state);
-    public bool ShowDvdRgbkMode => !UseCalibrationPattern && IsDvdBurn;
+    public bool ShowDvdRgbkMode => !UseCalibrationPattern && !UsesProcessedIso && IsDvdBurn;
     public bool CanEditDvdRgbkMode => IsSetupEnabled && (IsDvdRgbk || IsDvdRgbkAvailable);
     public bool ShowDvdRgbkHint => IsDvdRgbk || !IsDvdRgbkAvailable;
 
@@ -224,11 +247,11 @@ public partial class BurnViewModel : ObservableObject
     /// with only a hint line to explain why.</summary>
     public bool IsDvdBurn => UseCalibrationPattern
         ? _shell.Calibration.Target?.Parameters.Kind == CalibrationDiscKind.Dvd
-        : _shell.CurrentProject?.IsDvd ?? false;
+        : UsesProcessedIso || _shell.CurrentProject?.IsDvd == true;
 
     public bool IsBluRayBurn => UseCalibrationPattern
         ? _shell.Calibration.Target?.Parameters.Kind == CalibrationDiscKind.BluRay
-        : _shell.CurrentProject?.IsBluRay ?? false;
+        : !UsesProcessedIso && _shell.CurrentProject?.IsBluRay == true;
 
     public bool ShowBluRayDiffraction => IsBluRayBurn && !UseCalibrationPattern;
     public bool UseBluRayDiffraction
@@ -248,7 +271,7 @@ public partial class BurnViewModel : ObservableObject
             CalibrationDiscKind.BluRay => "BD",
             _ => "CD",
         }
-        : _shell.CurrentProject?.FamilyLabel ?? "CD";
+        : UsesProcessedIso ? "DVD" : _shell.CurrentProject?.FamilyLabel ?? "CD";
 
     private OpticalBurnMediaKind CurrentMediaKind => IsBluRayBurn
         ? OpticalBurnMediaKind.BluRayData
@@ -312,6 +335,7 @@ public partial class BurnViewModel : ObservableObject
     private void OnFamilyInputsChanged()
     {
         OnPropertyChanged(nameof(IsDvdBurn));
+        OnPropertyChanged(nameof(ShowDvdCompatibility));
         OnPropertyChanged(nameof(IsCdRgbk));
         OnPropertyChanged(nameof(DvdReadCompatibility));
         OnPropertyChanged(nameof(DvdReadCompatibilityMode));
@@ -373,6 +397,12 @@ public partial class BurnViewModel : ObservableObject
                     + L.T("按标定图案记录的盘型与参数写入。");
                 identity = $"calibration:{target.Id}:{p}:{target.EffectiveDvdReadCompatibilityMode}:{_shell.Calibration.CdInterleave}";
             }
+        }
+        else if (_processedIso is { } image)
+        {
+            SourceTitle = L.T("DvdReplace.BurnSource");
+            SourceDetails = DescribeIso(image);
+            identity = $"processed:{image.Path}:{image.LastWriteTimeUtc.Ticks}:{image.IndexHash}";
         }
         else if (IsDvdBurn)
         {
@@ -443,6 +473,7 @@ public partial class BurnViewModel : ObservableObject
     internal void Relocalize()
     {
         OnPropertyChanged(nameof(PageTitle));
+        OnPropertyChanged(nameof(PageHint));
         OnPropertyChanged(nameof(FamilyLabel));
         UpdateSourceSummary();
         if (_isRefreshingDevices)
@@ -624,6 +655,51 @@ public partial class BurnViewModel : ObservableObject
             + $" · {speed.GetMegabytesPerSecond(mediaKind):0.0} MB/s{rotation}";
     }
 
+    private static string DescribeIso(DvdProcessedImage image)
+    {
+        string media = image.ColorMedia switch
+        {
+            DvdRgbkMediaKind.DvdR => "RGBK · DVD-R",
+            DvdRgbkMediaKind.DvdRw => $"RGBK · DVD-RW · {DvdRgbkStreamingGenerator.MediaId}",
+            _ => "DVD",
+        };
+        return image.Path + Environment.NewLine + media
+            + L.F($" · {image.Sectors} 扇区 · {image.Length / (1024.0 * 1024.0):F1} MiB");
+    }
+
+    private static OpticalBurnRequest CreateProcessedIsoRequest(DvdProcessedImage image, FileStream input,
+        OpticalMediaCapacity capacity, string deviceId, OpticalWriteSpeed? speed, bool allowOverwrite)
+    {
+        // A finished image cannot be resized, re-rendered or truncated to fit.
+        if (image.Sectors > capacity.WritableSectors)
+            throw new InvalidOperationException(L.Format("DvdReplace.BurnCapacity", image.Sectors, capacity.WritableSectors));
+        if (image.ColorMedia != null && (capacity.TotalSectors != image.PhysicalSectors ||
+            capacity.WritableSectors != image.Sectors))
+            throw new InvalidOperationException(L.T("DvdReplace.BurnMedia"));
+
+        void Produce(Stream output, CancellationToken token)
+        {
+            input.Position = 0;
+            byte[] buffer = new byte[1024 * 1024];
+            for (long remaining = image.Length; remaining > 0;)
+            {
+                token.ThrowIfCancellationRequested();
+                int count = (int)Math.Min(remaining, buffer.Length);
+                input.ReadExactly(buffer, 0, count);
+                output.Write(buffer, 0, count);
+                remaining -= count;
+            }
+        }
+
+        bool recordable = image.ColorMedia == DvdRgbkMediaKind.DvdR;
+        return new OpticalBurnRequest(deviceId, OpticalBurnMediaKind.DvdData, image.Length, Produce, speed,
+            OverwriteRewritableMedia: !recordable && allowOverwrite)
+        {
+            RequiredDvdRwMediaId = image.ColorMedia == DvdRgbkMediaKind.DvdRw ? DvdRgbkStreamingGenerator.MediaId : null,
+            RequiredDvdRecordableTotalSectors = recordable ? image.PhysicalSectors : null,
+        };
+    }
+
     private async Task StartStreamBurnAsync()
     {
         if (_shell.IsBusy)
@@ -648,6 +724,12 @@ public partial class BurnViewModel : ObservableObject
             {
                 throw new ArgumentException(L.T("请先勾选刻录确认。"));
             }
+
+            // Hold the same read-only handle through preflight, confirmation and the entire burn.
+            var image = _processedIso;
+            using FileStream? iso = image == null ? null : File.OpenRead(image.Path);
+            if (iso != null && DvdProcessedImage.Inspect(iso) != image)
+                throw new IOException(L.T("DvdReplace.BurnChanged"));
 
             bool dvd = IsDvdBurn;
             bool bluRay = IsBluRayBurn;
@@ -688,7 +770,13 @@ public partial class BurnViewModel : ObservableObject
                 || capacity.WritableSectors != rgbkOptions.OutputSectors))
                 throw new ArgumentException(L.T("DvdRgbk.MediaRequired"));
             BluRayRewritablePreparation? bluRayPreparation = capacity.BluRayRewritablePreparation;
-            if (calibration)
+            if (image != null && iso != null)
+            {
+                request = CreateProcessedIsoRequest(image, iso, capacity, device.Id, selectedWriteSpeed.Speed,
+                    AllowRewritableOverwrite);
+                contentDescription = L.T("DvdReplace.BurnSource") + Environment.NewLine + DescribeIso(image);
+            }
+            else if (calibration)
             {
                 CalibrationTarget target = _shell.Calibration.Target
                     ?? throw new ArgumentException(L.T("请先在标定工作区创建图案。"));
@@ -947,7 +1035,9 @@ public partial class BurnViewModel : ObservableObject
             _shell.AppendLog(OpticalBurnDiagnostics.FormatException(exception) + "\n");
             _shell.ShowLogToast(
                 L.T("流式刻录未完成"),
-                L.T("详情见窗口底部的任务日志。") + L.T("\n\n如果写入已经开始，当前盘片可能无法继续使用。"),
+                UsesProcessedIso && !ownsBusyState
+                    ? L.Error(exception)
+                    : L.T("详情见窗口底部的任务日志。") + L.T("\n\n如果写入已经开始，当前盘片可能无法继续使用。"),
                 ToastKind.Error);
         }
         finally
@@ -957,6 +1047,8 @@ public partial class BurnViewModel : ObservableObject
             IsBurnRunning = false;
             InvalidateConfirmation();
             _isPreparingBurn = false;
+            if (UsesProcessedIso && _shell.CurrentWorkspace != Workspace.Burn)
+                SetProcessedIso(null);
             if (ownsBusyState)
             {
                 _shell.SetBusy(false);

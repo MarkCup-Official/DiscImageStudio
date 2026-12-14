@@ -26,7 +26,7 @@ internal sealed class RawVolume : IDisposable
         if (drive is null || drive.Length == 0)
             throw new IOException("请指定光驱盘符。");
         if (drive.Length != 3 || new DriveInfo(drive).DriveType != DriveType.CDRom)
-            throw new IOException("请从光驱或已挂载 ISO 的根目录运行 Setup.exe。");
+            throw new IOException("请从光驱或已挂载 ISO 的根目录运行读取程序。");
         handle = CreateFile(@"\\.\" + drive.Substring(0, 2), 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
         if (handle.IsInvalid)
             throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -34,9 +34,9 @@ internal sealed class RawVolume : IDisposable
         aligned = new IntPtr((allocation.ToInt64() + 4095) & ~4095L);
     }
 
-    internal void Read(uint lba, byte[] data, int length, CancellationToken cancel = default(CancellationToken))
+    internal void Read(uint lba, byte[] data, int length, CancellationToken cancel = default(CancellationToken), int destination = 0)
     {
-        if (length < 0 || length > data.Length || length % 2048 != 0)
+        if (destination < 0 || length < 0 || length > data.Length - destination || length % 2048 != 0)
             throw new InvalidDataException("Invalid sector read.");
         if (!SetFilePointerEx(handle, (long)lba * 2048, IntPtr.Zero, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -52,7 +52,7 @@ internal sealed class RawVolume : IDisposable
 
             if (read != size)
                 throw new EndOfStreamException("光盘读取不完整，起始 LBA " + (lba + offset / 2048));
-            Marshal.Copy(aligned, data, offset, size);
+            Marshal.Copy(aligned, data, destination + offset, size);
         }
     }
 

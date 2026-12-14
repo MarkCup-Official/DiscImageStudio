@@ -8,6 +8,23 @@ namespace DiscImageStudio.Dvd.PostProcessing;
 
 internal sealed class GameIndex
 {
+    const ulong ReaderTag = 0x3152445244534944; // DISDRDR1, older index tails contain drawing bytes.
+    const ulong DirectReaderTag = 0x3252445244534944;
+    const int SlidingTable = 0x36444757; // WGD6
+    const int CheckedTable = 0x35444757; // WGD5. WGD2/3 use the original unchecked inner table.
+    const int MaskedWhite = 0x34444757;
+    public DvdReaderProfile Reader = new();
+    public bool HasWhiteMask;
+    public uint WhiteMaskSectors => HasWhiteMask ? DiscLayout.Sectors((Sectors + 7) / 8) : 0;
+    public bool Sliding;
+    public int EncodedBytes;
+    public long PackedBytes;
+    public byte AlignmentShift, EncodingMode;
+    public int Step => ((FragmentBytes + (1 << AlignmentShift) - 1) >> AlignmentShift) << AlignmentShift;
+    public bool TableChecksums;
+    public DvdAddressTableLocation TableLocation;
+    public AddressTable Table => new(this);
+    public uint MetadataEnd => UsesSectors ? Table.InnerEnd : FilesEnd + WhiteMaskSectors;
     public uint Sectors, Carrier, First, Psn, FilesEnd;
     public int Mode;
     public long Length;
@@ -20,23 +37,28 @@ internal sealed class GameIndex
     public byte Protection;
     public int FragmentBytes = WhiteCodec.Sector;
     public bool CrossSector;
-    public int SectorsPerUnit => CrossSector ? 2 : 1;
+#if SETUP
+    public int SectorsPerUnit => 1;
+#else
+    public int SectorsPerUnit => CrossSector && !Sliding ? 2 : 1;
     public int UnitBytes => WhiteCodec.Sector * SectorsPerUnit;
     public bool UsesSubsectors => FragmentBytes < WhiteCodec.Sector || CrossSector;
     public int SectorDataBytes => UsesSubsectors
         ? ((SectorFragmentLayout.SlotCount(FragmentBytes, CrossSector) + 1) / 2) * FragmentBytes : WhiteCodec.Sector;
     public int TableEntryBytes => UsesSubsectors ? 8 : 4;
+#endif
     public uint BlockSize(uint lba)
     {
         return Math.Min((uint)WhiteCodec.Block, Sectors - lba);
     }
 
+#if !SETUP
     public byte[] Bytes()
     {
         using (var s = new MemoryStream())
         using (var w = new BinaryWriter(s))
         {
-            w.Write(UsesSubsectors ? 0x33444757 : UsesSectors ? 0x32444757 : 0x31444757);
+            w.Write(Sliding ? SlidingTable : HasWhiteMask ? MaskedWhite : TableChecksums ? CheckedTable : UsesSubsectors ? 0x33444757 : UsesSectors ? 0x32444757 : 0x31444757);
             w.Write(Sectors);
             w.Write(Carrier);
             w.Write(First);
@@ -63,27 +85,53 @@ internal sealed class GameIndex
             {
                 w.Write(Rgbk);
                 w.Write(Protection);
-                if (UsesSubsectors)
+                if (UsesSubsectors || TableChecksums)
                 {
                     w.Write((ushort)FragmentBytes);
                     w.Write(CrossSector);
+                    if (TableChecksums)
+                        w.Write((byte)TableLocation);
+                    if (Sliding)
+                    {
+                        w.Write(EncodedBytes);
+                        w.Write(PackedBytes);
+                        w.Write(AlignmentShift);
+                        w.Write(EncodingMode);
+                    }
                 }
             }
 
+            w.Write(Reader.DirectOpen ? DirectReaderTag : ReaderTag);
+            w.Write(Reader.Name);
+            w.Write((byte)Reader.Action);
+            w.Write(Reader.Media);
             w.Flush();
             return s.ToArray();
         }
     }
+
+#endif
 
     public static GameIndex Parse(byte[] data)
     {
         using (var r = new BinaryReader(new MemoryStream(data)))
         {
             int magic = r.ReadInt32();
-            if (magic is not (0x31444757 or 0x32444757 or 0x33444757))
+#if SETUP
+            if (magic is not (0x31444757 or MaskedWhite or SlidingTable))
+#else
+            if (magic is not (0x31444757 or 0x32444757 or 0x33444757 or MaskedWhite or CheckedTable or SlidingTable))
+#endif
                 throw new InvalidDataException("Unknown game disc format.");
             var g = new GameIndex();
-            g.UsesSectors = magic != 0x31444757;
+            g.Sliding = magic == SlidingTable;
+#if SETUP
+            g.UsesSectors = g.TableChecksums = g.Sliding;
+#else
+            g.TableChecksums = g.Sliding || magic == CheckedTable;
+            g.UsesSectors = g.TableChecksums || magic is 0x32444757 or 0x33444757;
+#endif
+            g.HasWhiteMask = magic == MaskedWhite;
             g.Sectors = r.ReadUInt32();
             g.Carrier = r.ReadUInt32();
             g.First = r.ReadUInt32();
@@ -104,24 +152,55 @@ internal sealed class GameIndex
             {
                 g.Rgbk = r.ReadBoolean();
                 g.Protection = r.ReadByte();
-                if (magic == 0x33444757)
+                if (magic == 0x33444757 || g.TableChecksums)
                 {
                     g.FragmentBytes = r.ReadUInt16();
                     g.CrossSector = r.ReadBoolean();
-                    if (g.FragmentBytes is < 1 or > WhiteCodec.Sector || !g.UsesSubsectors)
+                    if (g.FragmentBytes is < 1 or > WhiteCodec.Sector
+#if !SETUP
+                        || (magic == 0x33444757 && !g.UsesSubsectors)
+#endif
+                        )
                         throw new InvalidDataException("Invalid fragment size.");
+                    if (g.TableChecksums)
+                    {
+                        g.TableLocation = (DvdAddressTableLocation)r.ReadByte();
+                        if (g.TableLocation > DvdAddressTableLocation.Split)
+                            throw new InvalidDataException("Invalid address table location.");
+                        if (g.Sliding)
+                        {
+                            g.EncodedBytes = r.ReadInt32();
+                            g.PackedBytes = r.ReadInt64();
+                            g.AlignmentShift = r.ReadByte();
+                            g.EncodingMode = r.ReadByte();
+                            if (g.EncodedBytes < 2 || g.EncodedBytes > SlidingCodec.Limit ||
+                                g.AlignmentShift > 11 || g.EncodingMode is not (0 or 1 or 3))
+                                throw new InvalidDataException("Invalid sliding address table.");
+                        }
+                    }
                 }
             }
 
-            if (g.Carrier < g.FilesEnd || g.FilesEnd < 26 || g.Carrier >= g.Sectors || g.Sectors > 0x1000000 || g.Length <= 0 || g.Length > (long)g.Sectors * 2048 || g.Hash.Length != 32 || g.Title.Length == 0 || g.Title == "." || g.Title == ".." || g.Title.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            ulong readerTag = r.BaseStream.Length - r.BaseStream.Position >= sizeof(ulong) ? r.ReadUInt64() : 0;
+            if (readerTag is ReaderTag or DirectReaderTag)
+                g.Reader = new DvdReaderProfile(r.ReadString(), (DvdReaderAction)r.ReadByte(), r.ReadString(),
+                    directOpen: readerTag == DirectReaderTag);
+            if (g.Carrier < g.FilesEnd || g.FilesEnd < 26 || g.Carrier >= g.Sectors || g.Sectors > 0x1000000 || g.Length <= 0 || g.Length > (long)g.Sectors * 2048 || g.Hash.Length != 32 || !DvdReaderProfile.ValidPart(g.Title))
                 throw new InvalidDataException("Invalid game disc index.");
             if (g.UsesSectors)
             {
-                if (g.Protection > 2 || (g.Rgbk && g.Protection != 0) || g.First != g.FilesEnd
-                    || g.TableSectors > g.Carrier - g.First || (long)g.FragmentCount * g.SectorsPerUnit > g.Sectors - g.Carrier)
+                var table = g.Table;
+                if (g.Protection > 2 || (g.Rgbk && g.Protection != 0) || g.First != table.First
+                    || table.InnerEnd > g.Carrier || g.Carrier >= table.OuterStart
+#if SETUP
+                    || g.Length > (table.OuterStart - g.Carrier) * 2048L)
+#else
+                    || (g.Sliding ? g.Length > (table.OuterStart - g.Carrier) * 2048L
+                        : (long)g.FragmentCount * g.SectorsPerUnit > table.OuterStart - g.Carrier))
+#endif
                     throw new InvalidDataException("Invalid game sector table.");
             }
-            else if (!WhiteCodec.ValidMode(g.Mode) || g.First < g.Carrier || g.First >= g.Sectors)
+            else if (!WhiteCodec.ValidMode(g.Mode) || g.First < g.Carrier || g.First >= g.Sectors || g.MetadataEnd > g.Carrier)
             {
                 throw new InvalidDataException("Invalid game block index.");
             }
@@ -130,6 +209,7 @@ internal sealed class GameIndex
         }
     }
 
+#if !SETUP
     public int FragmentCount
     {
         get
@@ -138,24 +218,22 @@ internal sealed class GameIndex
         }
     }
 
-    public uint TableSectors
-    {
-        get
-        {
-            return DiscLayout.Sectors(checked(FragmentCount * TableEntryBytes));
-        }
-    }
-
+#endif
     internal SectorLocation[] ReadMap(Action<uint, byte[], int> read)
     {
-        var table = new byte[checked((int)TableSectors * 2048)];
-        read(First, table, table.Length);
+        AddressTable layout = Table;
+        byte[] table = layout.Read(read);
+#if !SETUP
+        if (Sliding)
+#endif
+            return SlidingCodec.Decode(this, table);
+#if !SETUP
         var map = new SectorLocation[FragmentCount];
         for (int i = 0; i < map.Length; i++)
         {
             int offset = i * TableEntryBytes;
             uint lba = WhiteCodec.Get32(table, offset);
-            if (lba < Carrier || lba > Sectors - SectorsPerUnit || (lba - Carrier) % SectorsPerUnit != 0)
+            if (lba < Carrier || lba > layout.OuterStart - SectorsPerUnit || (lba - Carrier) % SectorsPerUnit != 0)
                 throw new InvalidDataException("Game sector outside the data area.");
             map[i] = new SectorLocation(lba, i, UsesSubsectors ? WhiteCodec.Get32(table, offset + 4) : 0);
         }
@@ -165,15 +243,17 @@ internal sealed class GameIndex
             if (map[i - 1].Lba == map[i].Lba)
                 throw new InvalidDataException("Duplicate game sector.");
         return map;
+#endif
     }
 }
 
-// Both directory trees expose the reader as Setup.exe. Sector 25 contains the file index.
+// Both directory trees expose the same reader. Sector 25 contains the file index.
 internal static class DiscLayout
 {
     const int S = 2048;
     internal const uint IndexLba = 25;
     internal const uint ReaderStartLba = 26;
+#if !SETUP
     static readonly Encoding Ascii = Encoding.ASCII, Joliet = Encoding.BigEndianUnicode;
     static void Le32(byte[] b, int p, uint n)
     {
@@ -206,11 +286,13 @@ internal static class DiscLayout
         s.Write(b, 0, b.Length);
     }
 
+#endif
     internal static uint Sectors(long length)
     {
         return (uint)((length + S - 1) / S);
     }
 
+#if !SETUP
     static byte[] Record(byte[] name, uint lba, uint length, byte flags, DateTime now)
     {
         byte[] r = new byte[(33 + name.Length + 1) & ~1];
@@ -293,7 +375,8 @@ internal static class DiscLayout
                 rootRecord,
                 Record(new byte[] { 1 }, root, S, 2, now)
             };
-            records.Add(Record(enc.GetBytes(fs == 0 ? "SETUP.EXE;1" : "Setup.exe;1"), ReaderStartLba, (uint)setup.Length, 0, now));
+            string name = fs == 0 ? index.Reader.IsoName : index.Reader.Name + ".exe";
+            records.Add(Record(enc.GetBytes(name + ";1"), ReaderStartLba, (uint)setup.Length, 0, now));
             byte[] directory = new byte[S];
             int pos = 0;
             foreach (byte[] r in records)
@@ -335,6 +418,7 @@ internal static class DiscLayout
         return files;
     }
 
+#endif
     internal static GameIndex FromImage(Stream iso)
     {
         iso.Position = IndexLba * (long)S;
